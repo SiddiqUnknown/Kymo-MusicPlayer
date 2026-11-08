@@ -59,7 +59,7 @@ pub async fn search_invidious(query: &str) -> Result<Vec<SongResult>, String> {
                                     duration: dur,
                                     cover,
                                     source_page_url: format!("https://www.youtube.com/watch?v={}", vid),
-                                    requiresFullAudio: true,
+                                    requires_full_audio: true,
                                 });
                             }
                         }
@@ -101,7 +101,7 @@ pub async fn fetch_trending_invidious() -> Result<Vec<SongResult>, String> {
                                     duration: dur,
                                     cover,
                                     source_page_url: format!("https://www.youtube.com/watch?v={}", vid),
-                                    requiresFullAudio: true,
+                                    requires_full_audio: true,
                                 });
                             }
                         }
