@@ -1,0 +1,29 @@
+[package]
+name = "siddtify"
+version = "1.0.0"
+description = "SiddTify - Custom Spotify-like Desktop Music Player"
+authors = ["siddi"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "siddtify_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.4" }
+
+[dependencies]
+tauri = { version = "2.12.5", features = ["tray-icon"] }
+tauri-plugin-log = "2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+regex = "1.10"
+url = "2.5"
+urlencoding = "2.1"
+directories = "5.0"
+futures-util = "0.3"
+window-vibrancy = "0.5"
+log = "0.4"
