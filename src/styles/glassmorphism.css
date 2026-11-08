@@ -1,0 +1,3720 @@
+/* Custom property registration for smooth interpolation across cover changes. */
+@property --accent-color {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #1db954;
+}
+
+:root {
+  --bg-base: rgba(10, 10, 10, 0.3);
+  --glass-bg: rgba(20, 20, 20, 0.35);
+  --glass-strong: rgba(15, 15, 15, 0.45);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --text-main: #ffffff;
+  --text-muted: #b3b3b3;
+  --accent-color: #1db954;
+  --accent-hover: #1ed760;
+  /* Ambient theming. AmbientBackground overwrites these on <html> whenever the
+     playing track changes; the values here are the idle defaults. */
+  --ambient-accent: #2dd4bf;
+  --ambient-accent-soft: rgba(45, 212, 191, 0.18);
+  --ambient-accent-glow: rgba(45, 212, 191, 0.34);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* Opaque, not transparent: the window is a transparent Electron surface, so any
+   unpainted pixel (before React mounts, or during a resize) renders as a grey
+   canvas. Cosmic, so the pre-paint flash is the theme's own base colour rather
+   than a grey that jumps once the ambient backdrop appears.
+
+   html only: the root background is propagated to the canvas and painted first.
+   body/#root must stay transparent, because their background is an ordinary
+   block background, which the paint order draws *after* the ambient layer's
+   negative z-index - an opaque colour there hides the whole backdrop. */
+html {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: #23212c;
+}
+
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color: var(--text-main);
+  user-select: none;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.4);
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border-radius: 50%;
+  margin-top: -4px;
+  transition: transform 0.1s, background 0.2s;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+  background: #1db954;
+}
+
+/* Frameless Window Drag Region */
+.title-bar button,
+.title-bar input,
+button,
+input,
+a {
+  -webkit-app-region: no-drag;
+}
+
+/* Glassmorphism utility classes */
+.glass {
+  background: rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  transition: background 0.2s ease, transform 0.2s ease;
+  box-shadow: inset 0 1px 0 var(--ambient-accent-glow);
+}
+
+.glass:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.glass-strong {
+  background: var(--glass-strong);
+  backdrop-filter: blur(35px);
+  -webkit-backdrop-filter: blur(35px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 var(--ambient-accent-glow);
+}
+
+.card-hover {
+  transition: background 0.2s, transform 0.2s, box-shadow 0.2s;
+}
+
+.card-hover:hover {
+  background: rgba(255, 255, 255, 0.08);
+  transform: translateY(-4px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+}
+
+.btn-glass {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-main);
+  border-radius: 500px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-glass:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+  transform: scale(1.02);
+}
+
+.btn-glass:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.btn-primary {
+  background: #1db954;
+  border: none;
+  color: #fff;
+  border-radius: 500px;
+  padding: 10px 24px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+  box-shadow: 0 4px 16px rgba(29, 185, 84, 0.3);
+}
+
+.btn-primary:hover {
+  background: #1ed760;
+  transform: scale(1.02);
+  box-shadow: 0 6px 24px rgba(29, 185, 84, 0.5);
+}
+
+.btn-icon {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  padding: 8px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+}
+
+.btn-icon:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.btn-icon.active {
+  color: #1db954;
+}
+
+.btn-icon:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.btn-icon-sm {
+  padding: 6px;
+}
+
+/* Heart and open-in-browser sit next to the now-playing text. */
+.player-bar-track-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.player-bar-track-actions .btn-icon.active {
+  color: #1db954;
+}
+
+/* Description field in the edit-playlist dialog. */
+.edit-playlist-description {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.edit-playlist-description:focus {
+  outline: none;
+  border-color: var(--accent-color);
+}
+
+.btn-glass.active {
+  color: var(--accent-color);
+  border-color: var(--accent-color);
+}
+
+/* Round transport button. Hover is a CSS transform so the cursor never has to
+   cross the main thread to change anything. */
+.btn-play {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #fff;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.1s, background 0.2s;
+  box-shadow: 0 4px 16px rgba(255, 255, 255, 0.3);
+}
+
+.btn-play:hover {
+  transform: scale(1.08);
+}
+
+/* Ambient backdrop
+ *
+ * Three stacked fixed layers instead of one wallpaper:
+ *   base    - the Cosmic theme, always on, so an idle window is never flat
+ *   cover   - the playing track's artwork, faded in
+ *   bloom   - a soft pool of the track's accent colour
+ * plus a vignette that seats the composition.
+ *
+ * Layers are over-scaled so the blur never exposes an edge.
+ */
+.ambient {
+  position: fixed;
+  inset: 0;
+  /* z-index: -1 so the layer paints behind in-flow content. z-index: 0 would put
+     it in the positioned-descendant pass, i.e. on top of the static text. */
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  /* Cosmic base, so there is never a frame of a different colour. */
+  background: #23212c;
+}
+
+.ambient-layer {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+}
+
+/* Idle: the Cosmic theme, lit from the top left. The accent wash on top is what
+   AmbientBackground repaints per track (--ambient-accent follows the cover's
+   dominant colour), and the transition is why a track change reads as the room
+   changing light rather than the picture being swapped. */
+.ambient-base {
+  background-image:
+    radial-gradient(
+      circle at 30% 20%,
+      color-mix(in srgb, var(--ambient-accent) 20%, transparent) 0%,
+      transparent 70%
+    ),
+    radial-gradient(circle at top left, #23212c, #18161e);
+  transition: background 0.8s ease-in-out, background-color 0.8s ease-in-out;
+}
+
+/* The cover. Scaled past the viewport so the blur never exposes an edge, and
+   faded between two slots so a track change blends rather than snapping. The
+   0.8s opacity transition is what carries the eye from Cosmic to the cover.
+   Brightness is deliberately kept low: this layer is read through 25-35px of
+   backdrop-filter on the glass panels, and anything brighter turns the text
+   into a shadow over a photograph. */
+.ambient-cover {
+  opacity: 0;
+  transform: scale(1.3);
+  filter: blur(100px) brightness(0.5) saturate(1.4);
+  transition: opacity 0.8s ease-in-out, filter 0.8s ease-in-out;
+}
+
+.ambient-cover[data-shown] {
+  opacity: 0.85;
+}
+
+.ambient-bloom {
+  background-image: radial-gradient(780px 540px at 50% 86%, var(--ambient-accent-soft) 0%, transparent 70%);
+  opacity: 0.85;
+  transition: opacity 0.8s ease-in-out;
+}
+
+.ambient[data-playing="true"] .ambient-bloom {
+  opacity: 1;
+}
+
+/* Seats the composition without re-darkening what brightness(0.45) already
+   did; a heavy vignette on top of it would crush the corners to pure black. */
+.ambient-vignette {
+  background-image: radial-gradient(125% 95% at 50% 42%, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.16) 72%, rgba(0, 0, 0, 0.34) 100%);
+}
+
+/* Lyric line highlight */
+/* Sizes, dimming and the sung-line glow live with the lyrics view below, where
+   the column and its transform are defined. */
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fadeIn { animation: fadeIn 0.3s ease-out; }
+
+/* View transitions.
+ *
+ * All four views (home, search, library, playlist) render inside .app-view-body
+ * and are mutually exclusive siblings in App.js, so switching between them
+ * mounts a fresh element every time. That is all this needs: a CSS animation on
+ * the shared class plays on each mount, with no direction state and no JS.
+ *
+ * Only the entrance is animated. The outgoing view is destroyed in the same
+ * React commit, so it cannot fade out without keeping it alive - and a view that
+ * lingers while it disappears feels worse than one that simply leaves.
+ *
+ * The curve decelerates hard and stops cleanly; a symmetric ease would drift at
+ * the end and make a 260ms transition feel like it is still moving.
+ */
+@keyframes viewEnter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes coverEnter {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes riseIn {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.app-view-body { animation: viewEnter 0.26s cubic-bezier(0.22, 0.61, 0.36, 1); }
+
+/* How a playlist arrives.
+ *
+ * Cover and text are separate so they can be staggered, and the list waits
+ * behind them. `both` keeps the end state applied while the delay elapses, so
+ * nothing flashes at full opacity first and then jumps back.
+ *
+ * The rows themselves are deliberately NOT animated: .song-row sets
+ * content-visibility: auto precisely so long playlists skip off-screen work
+ * under a blurred backdrop, and a transform on each row would promote every
+ * one to its own layer. The list fades as a single block instead.
+ */
+.playlist-header-cover { animation: coverEnter 0.4s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+
+.playlist-header-text {
+  animation: riseIn 0.36s cubic-bezier(0.22, 0.61, 0.36, 1) 0.05s both;
+}
+
+/* Applies to search results too, since they share .song-list - the same
+ * arrival reads as consistent rather than accidental. Remove this line if only
+ * playlists should get it. */
+.song-list { animation: riseIn 0.32s cubic-bezier(0.22, 0.61, 0.36, 1) 0.09s both; }
+
+/* Respect a reader who has asked for less motion.
+ *
+ * Listed by selector rather than a `* { animation-duration: 0.01ms }` reset: that
+ * blanket rule would also freeze the `spin` on Loader2, and a stuck loading
+ * spinner is worse than no animation at all - it looks like the app has hung.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .app-view-body,
+  .playlist-header-cover,
+  .playlist-header-text,
+  .song-list,
+  .animate-fadeIn {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Layout
+ *
+ * Hover effects below are CSS-only on purpose. Every JS hover handler
+ * in this app used to run on each pointer move across a child element
+ * (mouseover bubbles) and write inline styles, which forced style
+ * recalculation on the whole blurred backdrop.
+ * ------------------------------------------------------------------ */
+
+/* 100% (not 100vw): vw ignores any scrollbar gutter and can leave the app
+   wider than the window, which shows up as a dead strip on the right. */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100%;
+  max-width: 100%;
+  position: relative;
+  overflow: hidden;
+}
+
+/* The glass panels ride above the ambient canvas, so its colour reaches them
+   through their own backdrop-filter instead of being painted over them. */
+.app-layout,
+.player-bar {
+  position: relative;
+  z-index: 1;
+}
+
+.title-bar {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  background-color: rgba(0, 0, 0, 0.2);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  z-index: 1000;
+  -webkit-app-region: drag;
+}
+
+.title-bar-actions {
+  display: flex;
+  height: 100%;
+  -webkit-app-region: no-drag;
+}
+
+.window-button {
+  background: transparent;
+  border: none;
+  color: #b3b3b3;
+  width: 46px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 12px;
+  transition: background 0.2s, color 0.2s;
+}
+
+.window-button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.window-button-close:hover {
+  background: #e81123;
+  color: #fff;
+}
+
+.app-layout {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* min-width/min-height 0: flex items default to min-*-auto, so wide content
+   (long song rows, the search box) refuses to shrink and pushes the layout
+   past the window instead of scrolling inside it. */
+.app-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  margin: 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+  contain: layout style;
+}
+
+.app-view {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 32px;
+  overflow-y: auto;
+  contain: layout style paint;
+}
+
+.app-view-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 32px;
+}
+
+.app-view-tabs {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.app-search {
+  position: relative;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 500px;
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  /* flex-basis, not width: it shrinks before the tabs do, so buttons keep
+     their layout instead of being clipped at the minimum window width. */
+  flex: 0 1 280px;
+  min-width: 0;
+}
+
+.app-search input {
+  background: transparent;
+  border: none;
+  color: #fff;
+  font-size: 13px;
+  outline: none;
+  width: 100%;
+}
+
+/* Only reserve room for the clear button when it is actually shown, so an
+   empty field keeps its natural text spacing. */
+.app-search.has-clear input {
+  padding-right: 26px;
+}
+
+.app-search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.app-search-clear:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: var(--text-main);
+}
+
+.app-search-clear:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
+
+.app-view-body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding-bottom: 120px;
+}
+
+.app-view-body-home {
+  gap: 32px;
+  padding-bottom: 140px;
+}
+
+.app-view-title {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.app-section-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin-bottom: 16px;
+}
+
+/* A section heading with an action on the right. The title carries its own
+ * bottom margin for the standalone case; inside this row the gap does it, or
+ * the header would push the grid an extra 16px down. */
+.app-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.app-section-head .app-section-title {
+  margin-bottom: 0;
+}
+
+/* Deliberately quiet: this erases a record of someone's listening habits, so it
+ * should be findable but not compete with the music for attention. */
+.app-section-clear {
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.app-section-clear:hover {
+  color: var(--text-main);
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.app-section-clear:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
+
+.app-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 60px 0;
+  color: var(--text-muted);
+}
+
+/* Home */
+.home-banner {
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%);
+  border-radius: 20px;
+  padding: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: inset 0 1px 0 var(--ambient-accent-glow), 0 8px 32px rgba(0, 0, 0, 0.3);
+  contain: layout paint;
+}
+
+.home-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 500px;
+}
+
+.home-banner-eyebrow {
+  font-size: 12px;
+  font-weight: bold;
+  color: var(--ambient-accent);
+  letter-spacing: 1px;
+}
+
+.home-banner-title {
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.home-banner-subtitle {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.home-banner-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.home-banner-cover {
+  width: 180px;
+  height: 180px;
+  border-radius: 16px;
+  object-fit: cover;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}
+
+/* Category Filter Chips */
+.home-filter-chips {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.filter-chip {
+  padding: 8px 16px;
+  border-radius: 500px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  transition: all 0.15s ease;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.filter-chip-active {
+  background: rgba(45, 212, 191, 0.2);
+  color: var(--ambient-accent);
+  border-color: var(--ambient-accent);
+}
+
+.filter-chip-inactive {
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.filter-chip-inactive:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+/* Recently Played Compact Section */
+.home-recently-played {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.home-greeting {
+  font-size: 28px;
+  font-weight: 800;
+}
+
+.home-recent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.home-recent-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border-radius: 12px;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  transition: background 0.2s ease, transform 0.15s ease;
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  height: 64px;
+  contain: layout paint;
+}
+
+.home-recent-card:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.home-recent-cover {
+  width: 64px;
+  height: 64px;
+  border-radius: 11px 0 0 11px;
+  object-fit: cover;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.home-recent-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px 8px 0;
+}
+
+.home-recent-title {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-recent-artist {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-recent-play {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--accent-color);
+  border: none;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: translateX(8px);
+  transition: opacity 0.2s ease, transform 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(29, 185, 84, 0.4);
+  margin-right: 8px;
+}
+
+.home-recent-card:hover .home-recent-play {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.home-recent-play:hover {
+  background: var(--accent-hover);
+  transform: scale(1.05);
+  box-shadow: 0 6px 20px rgba(29, 185, 84, 0.6);
+}
+
+/* Section with Show All */
+.home-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.home-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+
+.home-section-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.home-section-subtitle {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.home-section-title {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.home-section-show-all {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.15s ease;
+}
+
+.home-section-show-all:hover {
+  color: var(--text-main);
+  text-decoration: underline;
+}
+
+/* Horizontal Carousel with Navigation */
+.home-carousel-wrapper {
+  position: relative;
+}
+
+.home-carousel {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 16px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.home-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.home-carousel-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+  font-size: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s ease, background 0.2s ease, transform 0.15s ease;
+  z-index: 10;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.home-carousel-wrapper:hover .home-carousel-nav {
+  opacity: 1;
+}
+
+.home-carousel-nav:hover {
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+
+.home-carousel-nav:active {
+  transform: translateY(-50%) scale(0.95);
+}
+
+.home-carousel-nav-left {
+  left: 8px;
+}
+
+.home-carousel-nav-right {
+  right: 8px;
+}
+
+.home-carousel-card {
+  min-width: 176px;
+  width: 176px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  transition: background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+  flex-shrink: 0;
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  contain: layout paint;
+}
+
+.home-carousel-card:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateY(-4px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}
+
+.home-carousel-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.home-carousel-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.3s ease;
+}
+
+.home-carousel-card:hover .home-carousel-cover {
+  transform: scale(1.05);
+}
+
+.home-carousel-play {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--accent-color);
+  border: none;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-left: 2px;
+  box-shadow: 0 8px 16px rgba(29, 185, 84, 0.5);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.2s ease, transform 0.2s ease, background 0.15s ease, box-shadow 0.2s ease;
+  cursor: pointer;
+}
+
+.home-carousel-card:hover .home-carousel-play {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.home-carousel-play:hover {
+  background: var(--accent-hover);
+  transform: scale(1.05);
+  box-shadow: 0 10px 24px rgba(29, 185, 84, 0.7);
+}
+
+.home-carousel-play[data-active] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.home-carousel-title {
+  font-size: 14px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  line-height: 1.4;
+}
+
+.home-carousel-description {
+  font-size: 13px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.4;
+}
+
+/* Shown wherever artwork would be, but no track is loaded yet. */
+.cover-placeholder {
+  width: 180px;
+  height: 180px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 20px;
+}
+
+.playlist-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.playlist-card-cover {
+  width: 100%;
+  height: 150px;
+  object-fit: cover;
+  border-radius: 12px;
+}
+
+.playlist-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playlist-card-description {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Trending Now cards */
+.trending-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  position: relative;
+  overflow: hidden;
+}
+
+.trending-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  padding: 1px;
+  background: linear-gradient(135deg, var(--ambient-accent-glow), transparent);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+
+.trending-card:hover::before {
+  opacity: 1;
+}
+
+.trending-card-cover-wrap {
+  position: relative;
+  width: 100%;
+  height: 160px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.trending-card-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.4s ease, filter 0.3s ease;
+}
+
+.trending-card:hover .trending-card-cover {
+  transform: scale(1.08);
+  filter: brightness(0.8);
+}
+
+.trending-card-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.3s ease;
+}
+
+.trending-card:hover .trending-card-overlay,
+.trending-card-overlay[data-active] {
+  opacity: 1;
+}
+
+.trending-card-play {
+  background: linear-gradient(135deg, var(--accent-color), var(--accent-hover));
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 24px var(--ambient-accent-glow), 0 4px 16px rgba(0, 0, 0, 0.4);
+  transform: scale(0.85);
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.trending-card:hover .trending-card-play {
+  transform: scale(1);
+  box-shadow: 0 0 32px var(--ambient-accent), 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+
+.trending-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.4;
+  max-height: 2.8em;
+}
+
+.trending-card-artist {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Placeholder cards for the home feed while "For You" is still being built.
+ *
+ * These deliberately reuse .trending-card and sit inside .card-grid, so the grid
+ * places them in exactly the slots the real cards will occupy. They use the
+ * card's own 160px cover height and 12px gap rather than a fixed height of their
+ * own, which is what keeps the swap from shifting the layout when the real feed
+ * arrives - the whole reason these are cards and not one "Loading..." line.
+ */
+.skeleton-card {
+  cursor: default;
+}
+
+.skeleton-block {
+  border-radius: 8px;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.05) 25%,
+    rgba(255, 255, 255, 0.11) 37%,
+    rgba(255, 255, 255, 0.05) 63%
+  );
+  background-size: 400% 100%;
+  animation: skeletonSweep 1.4s ease-in-out infinite;
+}
+
+.skeleton-cover {
+  width: 100%;
+  height: 160px;
+  border-radius: 12px;
+}
+
+.skeleton-line {
+  height: 12px;
+}
+
+.skeleton-line-short {
+  width: 55%;
+}
+
+@keyframes skeletonSweep {
+  from { background-position: 100% 50%; }
+  to { background-position: 0 50%; }
+}
+
+/* Listed by selector rather than folded into the blanket reduced-motion reset
+ * further up: a frozen placeholder reads as a broken layout, so it stops
+ * sweeping and simply sits there instead. */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-block {
+    animation: none;
+  }
+}
+
+/* Song rows
+ *
+ * Rows share one height (45px cover + 12px padding + 1px border), which lets
+ * off-screen rows be skipped by the compositor on long playlists.
+ */
+.song-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.song-list-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+  letter-spacing: 1px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.song-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  cursor: pointer;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  /* Colour only: a transform or box-shadow here would promote every row to its
+     own layer and repaint the blurred backdrop underneath it. */
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  contain-intrinsic-size: auto 71px;
+  content-visibility: auto;
+}
+
+.song-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.song-row.is-active {
+  background: rgba(29, 185, 84, 0.14);
+  border-color: rgba(29, 185, 84, 0.45);
+}
+
+.song-row.is-unplayable {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.song-row.is-unplayable:hover {
+  background: var(--glass-bg);
+}
+
+.song-index {
+  color: var(--text-muted);
+  width: 20px;
+  text-align: center;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.song-cover {
+  width: 45px;
+  height: 45px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.song-cover-spacer {
+  width: 45px;
+  flex-shrink: 0;
+}
+
+.song-meta {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.song-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Sits inside the ellipsised title, so it rides along with the text rather
+   than needing its own column. */
+.song-offline-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-left: 6px;
+  border-radius: 50%;
+  color: #0f1b12;
+  background: var(--accent-color);
+  vertical-align: -3px;
+}
+
+.song-artist {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.song-duration {
+  width: 50px;
+  text-align: right;
+  font-size: 13px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* Row actions: save (heart/tick) and the "..." menu trigger. Both stay hidden
+   until the row is hovered or focused, and are always visible once focused so
+   the keyboard can reach them. */
+.song-like,
+.song-menu-trigger {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  padding: 0;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.song-row:hover .song-like,
+.song-row:hover .song-menu-trigger,
+.song-row:focus-within .song-like,
+.song-row:focus-within .song-menu-trigger {
+  opacity: 1;
+}
+
+.song-like:hover,
+.song-like:focus-visible,
+.song-menu-trigger:hover,
+.song-menu-trigger:focus-visible {
+  color: var(--accent-color);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.song-like.is-liked {
+  color: var(--accent-color);
+}
+
+.song-del {
+  width: 24px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.song-add {
+  width: 24px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.song-row:hover .song-add,
+.song-row:focus-within .song-add {
+  opacity: 1;
+}
+
+.song-add:hover,
+.song-add:focus-visible {
+  color: var(--accent-color);
+}
+
+.song-del-spacer {
+  width: 24px;
+  flex-shrink: 0;
+}
+
+.song-row:hover .song-del,
+.song-row:focus-within .song-del {
+  opacity: 1;
+}
+
+.song-del:hover,
+.song-del:focus-visible {
+  color: #e11d48;
+}
+
+/* Playlist view */
+.playlist-notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  background: rgba(234, 179, 8, 0.12);
+  border: 1px solid rgba(234, 179, 8, 0.4);
+  color: #eab308;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.playlist-header {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.playlist-header-cover {
+  width: 180px;
+  height: 180px;
+  border-radius: 16px;
+  object-fit: cover;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
+.player-bar-cover-empty {
+  background: rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.playlist-header-text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.playlist-header-eyebrow {
+  font-size: 12px;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.playlist-header-name {
+  font-size: 36px;
+  font-weight: 800;
+  margin: 0;
+}
+
+.playlist-header-meta {
+  color: var(--text-muted);
+  font-size: 14px;
+  margin: 0;
+}
+
+.playlist-header-owner {
+  color: #fff;
+}
+
+.playlist-play-all {
+  width: fit-content;
+  margin-top: 8px;
+}
+
+.playlist-play-all:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Floating Glassmorphism Collapsible Sidebar
+ *
+ * Performance architecture:
+ *   1. Only `width` is transitioned on `.sidebar`. `padding`, `gap` and
+ *      `border-radius` stay constant across both states so Chromium never
+ *      regenerates the rounded clip mask or re-spaces flex rows mid-animation.
+ *   2. Every expanded inner block (`.sidebar-header`, `.sidebar-search-body`,
+ *      `.sidebar-btn-label`, `.sidebar-expanded-content`) has a fixed pixel
+ *      width inside `.sidebar-inner { overflow: hidden }`, so zero children
+ *      reflow, wrap or recalculate ellipsis while `.sidebar` widens/narrows.
+ *   3. Every row keeps the exact same vertical height (`ΔY = 0`) in both states.
+ */
+.sidebar {
+  --sidebar-hover-rotate: 18deg;
+  --sidebar-hover-scale: 1.1;
+  --sidebar-hover-duration: 0.28s;
+  --sidebar-hover-timing: cubic-bezier(0.34, 1.56, 0.64, 1);
+  width: 260px;
+  flex-shrink: 0;
+  margin: 12px 0 12px 12px;
+  padding: 18px 12px;
+  z-index: 20;
+  position: relative;
+  overflow: visible;
+  background: linear-gradient(165deg, rgba(28, 28, 34, 0.66) 0%, rgba(16, 16, 20, 0.6) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 26px;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  will-change: width;
+  contain: layout style;
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Override .glass:hover so the sidebar surface stays dark translucent glass */
+.sidebar:hover {
+  background: linear-gradient(165deg, rgba(28, 28, 34, 0.66) 0%, rgba(16, 16, 20, 0.6) 100%);
+  transform: none;
+}
+
+.sidebar.is-collapsed {
+  width: 68px;
+}
+
+.sidebar.is-collapsed .sidebar-inner,
+.sidebar.is-collapsed .sidebar-nav {
+  overflow: visible;
+}
+
+.sidebar.is-collapsed .sidebar-expanded-content {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.sidebar-inner {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+
+/* GPU-composited fade: fast fade-out on collapse (0.11s), smooth fade-in on expand */
+.sidebar-fade-item {
+  opacity: 1;
+  visibility: visible;
+  transform: translate3d(0, 0, 0);
+  will-change: opacity, transform;
+  backface-visibility: hidden;
+  transition:
+    opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1) 0.06s,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1) 0.06s,
+    visibility 0s linear 0s;
+}
+
+.sidebar.is-collapsed .sidebar-fade-item {
+  opacity: 0;
+  visibility: hidden;
+  transform: translate3d(-6px, 0, 0);
+  pointer-events: none;
+  transition:
+    opacity 0.1s cubic-bezier(0.4, 0, 1, 1) 0s,
+    transform 0.12s cubic-bezier(0.4, 0, 1, 1) 0s,
+    visibility 0s linear 0.12s;
+}
+
+/* Header: Fixed 38px height, constant 5px left offset so 32px logo is centered in 42px slot */
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  width: 234px;
+  flex-shrink: 0;
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding-left: 5px;
+  width: 200px;
+  flex-shrink: 0;
+}
+
+.sidebar-logo {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar-logo:hover {
+  transform: scale(1.08);
+}
+
+.sidebar-logo svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.sidebar-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 148px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.sidebar-title {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-main);
+  margin: 0;
+}
+
+.sidebar-subtitle {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+/* Toggle Chevron Button: uses GPU transform instead of layout `right` */
+.sidebar-toggle {
+  position: absolute;
+  top: 24px;
+  right: 14px;
+  transform: translate3d(0, 0, 0);
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.92);
+  color: #141418;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  z-index: 30;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  will-change: transform;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.2s ease;
+}
+
+.sidebar-toggle:hover {
+  background: #ffffff;
+  transform: translate3d(0, 0, 0) scale(1.08);
+}
+
+.sidebar.is-collapsed .sidebar-toggle {
+  transform: translate3d(25px, 0, 0);
+}
+
+.sidebar.is-collapsed .sidebar-toggle:hover {
+  transform: translate3d(25px, 0, 0) scale(1.08);
+}
+
+.sidebar-toggle-icon {
+  display: block;
+  will-change: transform;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar.is-collapsed .sidebar-toggle-icon {
+  transform: rotate(180deg);
+}
+
+/* Sidebar Search Pill: Fixed 38px height in both states (zero vertical shift) */
+.sidebar-search {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 38px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  flex-shrink: 0;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.sidebar.is-collapsed .sidebar-search {
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+  width: 42px;
+  height: 42px;
+  margin: 0 auto;
+  border-radius: 999px;
+  position: relative;
+  overflow: visible;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.12s ease;
+  will-change: transform;
+}
+
+.sidebar.is-collapsed .sidebar-search:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.sidebar.is-collapsed .sidebar-search:active {
+  transform: scale(0.95);
+  transition-duration: 0.08s;
+}
+
+.sidebar.is-collapsed .sidebar-search:hover .sidebar-search-icon {
+  transform: translate3d(0, -2px, 0) scale(var(--sidebar-hover-scale, 1.1)) rotate(var(--sidebar-hover-rotate, 18deg));
+  color: #ffffff;
+  filter: drop-shadow(0 2px 8px rgba(255, 255, 255, 0.35));
+}
+
+.sidebar.is-collapsed .sidebar-search:active .sidebar-search-icon {
+  transform: translate3d(0, 0, 0) scale(0.95) rotate(-5deg);
+  transition-duration: 0.08s;
+}
+
+.sidebar-search:focus-within {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+/* 40px icon slot inside 1px bordered pill = 42px total, matching collapsed width */
+.sidebar-search-icon-slot {
+  width: 40px;
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+}
+
+.sidebar-search-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  display: block;
+  transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  transform-origin: center center;
+  transition:
+    transform var(--sidebar-hover-duration, 0.28s) var(--sidebar-hover-timing, cubic-bezier(0.34, 1.56, 0.64, 1)),
+    color 0.18s ease,
+    filter var(--sidebar-hover-duration, 0.28s) var(--sidebar-hover-timing, cubic-bezier(0.34, 1.56, 0.64, 1));
+  will-change: transform;
+}
+
+.sidebar-search-body {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 184px;
+  padding-right: 10px;
+  flex-shrink: 0;
+}
+
+.sidebar-search-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-main);
+  font-size: 12.5px;
+}
+
+.sidebar-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.sidebar-search-kbd {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  padding: 1px 6px;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+
+.sidebar-search-clear {
+  background: rgba(255, 255, 255, 0.1);
+  border: none;
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.sidebar-search-clear:hover {
+  background: rgba(255, 255, 255, 0.22);
+  color: var(--text-main);
+}
+
+/* Navigation Menu */
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Fixed 16px section header slot: shows 'MAIN' when expanded, subtle divider line when collapsed */
+.sidebar-section-head {
+  position: relative;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.sidebar-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  color: rgba(255, 255, 255, 0.42);
+  padding-left: 12px;
+  white-space: nowrap;
+}
+
+.sidebar-section-line {
+  position: absolute;
+  left: 11px;
+  width: 20px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.sidebar.is-collapsed .sidebar-section-line {
+  opacity: 1;
+}
+
+.sidebar-btn {
+  position: relative;
+  width: 100%;
+  height: 42px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  border-radius: 999px;
+  cursor: pointer;
+  font-weight: 500;
+  font-size: 13.5px;
+  text-align: left;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    border-color 0.18s ease;
+}
+
+/* 40x40 icon slot inside 1px border = 42x42 centered in collapsed capsule */
+.sidebar-btn-icon {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+}
+
+.sidebar-btn-icon svg {
+  display: block;
+  transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  transform-origin: center center;
+  transition:
+    transform var(--sidebar-hover-duration, 0.28s) var(--sidebar-hover-timing, cubic-bezier(0.34, 1.56, 0.64, 1)),
+    color 0.18s ease,
+    filter var(--sidebar-hover-duration, 0.28s) var(--sidebar-hover-timing, cubic-bezier(0.34, 1.56, 0.64, 1));
+  will-change: transform;
+}
+
+.sidebar-btn-label {
+  width: 180px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 12px;
+}
+
+.sidebar-btn:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.sidebar-btn.is-active {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.07) 100%);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: var(--text-main);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+/* ==========================================================================
+   Collapsed State: Micro-interactions, Idle Spin & Tooltip
+   ========================================================================== */
+
+/* Menu button base in collapsed state */
+.sidebar.is-collapsed .sidebar-btn {
+  width: 42px;
+  height: 42px;
+  margin: 0 auto;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  justify-content: flex-start;
+  position: relative;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.12s ease;
+  will-change: transform;
+}
+
+/* --------------------------------------------------------------------------
+   Idle 3D Coin Spin Animation: 3D horizontal rotation (rotateY) with 3s pause
+   0% -> 35% (~1.5s): rotateY(360deg), 35% -> 100% (~3.0s): quiet rest pause
+   -------------------------------------------------------------------------- */
+@keyframes sidebar-icon-idle-spin {
+  0% {
+    transform: perspective(600px) rotateY(0deg);
+  }
+  35% {
+    transform: perspective(600px) rotateY(360deg);
+  }
+  100% {
+    transform: perspective(600px) rotateY(360deg);
+  }
+}
+
+/* Apply idle 3D coin spin to collapsed icon slots */
+.sidebar.is-collapsed .sidebar-search-icon-slot,
+.sidebar.is-collapsed .sidebar-btn-icon {
+  animation: sidebar-icon-idle-spin 4.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  transform-origin: center center;
+  transform-style: preserve-3d;
+  backface-visibility: visible;
+  will-change: transform;
+}
+
+/* Stagger delay: 0.35s step from top to bottom (Search -> Home -> Search -> Library -> Downloads) */
+.sidebar.is-collapsed .sidebar-search .sidebar-search-icon-slot {
+  animation-delay: 0s;
+}
+
+.sidebar.is-collapsed .sidebar-nav .sidebar-btn:nth-of-type(1) .sidebar-btn-icon {
+  animation-delay: 0.35s;
+}
+
+.sidebar.is-collapsed .sidebar-nav .sidebar-btn:nth-of-type(2) .sidebar-btn-icon {
+  animation-delay: 0.7s;
+}
+
+.sidebar.is-collapsed .sidebar-nav .sidebar-btn:nth-of-type(3) .sidebar-btn-icon {
+  animation-delay: 1.05s;
+}
+
+.sidebar.is-collapsed .sidebar-nav .sidebar-btn:nth-of-type(4) .sidebar-btn-icon {
+  animation-delay: 1.4s;
+}
+
+/* Pause idle rotation while hovering so cursor interaction is calm and stable */
+.sidebar.is-collapsed .sidebar-search:hover .sidebar-search-icon-slot,
+.sidebar.is-collapsed .sidebar-btn:hover .sidebar-btn-icon {
+  animation-play-state: paused;
+}
+
+/* --------------------------------------------------------------------------
+   Interactive Hover: Tilt & Bounce (Pilihan A default)
+   Scale 1.1, translateY -2px, rotate 18deg with spring cubic-bezier
+   -------------------------------------------------------------------------- */
+.sidebar.is-collapsed .sidebar-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.sidebar.is-collapsed .sidebar-btn:hover .sidebar-btn-icon svg,
+.sidebar.is-collapsed .sidebar-search:hover .sidebar-search-icon {
+  transform: translate3d(0, -2px, 0) scale(var(--sidebar-hover-scale, 1.1)) rotate(var(--sidebar-hover-rotate, 18deg));
+  color: #ffffff;
+  filter: drop-shadow(0 2px 8px rgba(255, 255, 255, 0.35));
+}
+
+/* Active route button styling */
+.sidebar.is-collapsed .sidebar-btn.is-active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  box-shadow:
+    0 4px 16px rgba(0, 0, 0, 0.35),
+    0 0 12px var(--ambient-accent-soft, rgba(45, 212, 191, 0.25)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.sidebar.is-collapsed .sidebar-btn.is-active .sidebar-btn-icon svg {
+  color: #ffffff;
+  filter: drop-shadow(0 0 6px var(--ambient-accent-glow, rgba(45, 212, 191, 0.45)));
+}
+
+.sidebar.is-collapsed .sidebar-btn.is-active:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.4),
+    0 0 16px var(--ambient-accent-soft, rgba(45, 212, 191, 0.35)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.sidebar.is-collapsed .sidebar-btn.is-active:hover .sidebar-btn-icon svg {
+  transform: translate3d(0, -2px, 0) scale(var(--sidebar-hover-scale, 1.1)) rotate(var(--sidebar-hover-rotate, 18deg));
+  color: #ffffff;
+  filter: drop-shadow(0 2px 10px var(--ambient-accent-glow, rgba(45, 212, 191, 0.65)));
+}
+
+/* --------------------------------------------------------------------------
+   3. State Saat Diklik (Active/Tap) - Feedback kompresi 0.95 dan rotasi -5deg
+   -------------------------------------------------------------------------- */
+.sidebar.is-collapsed .sidebar-btn:active,
+.sidebar.is-collapsed .sidebar-search:active {
+  transform: scale(0.95);
+  transition-duration: 0.08s;
+}
+
+.sidebar.is-collapsed .sidebar-btn:active .sidebar-btn-icon svg,
+.sidebar.is-collapsed .sidebar-search:active .sidebar-search-icon {
+  transform: translate3d(0, 0, 0) scale(0.95) rotate(-5deg);
+  transition-duration: 0.08s;
+}
+
+/* --------------------------------------------------------------------------
+   Pilihan B: Full Spin 360° on Hover (.is-full-spin class)
+   -------------------------------------------------------------------------- */
+.sidebar.is-collapsed.is-full-spin .sidebar-btn:hover .sidebar-btn-icon svg,
+.sidebar.is-collapsed.is-full-spin .sidebar-search:hover .sidebar-search-icon {
+  transform: translate3d(0, -2px, 0) scale(1.1) rotate(360deg);
+  transition:
+    transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 0.2s ease,
+    filter 0.45s ease;
+}
+
+/* 4. Floating Pill Tooltip */
+.sidebar.is-collapsed .sidebar-btn::after,
+.sidebar.is-collapsed .sidebar-search::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: calc(100% + 14px);
+  top: 50%;
+  transform: translate3d(-8px, -50%, 0) scale(0.92);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(245, 245, 248, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  color: #121216;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.38),
+    0 2px 6px rgba(0, 0, 0, 0.2);
+  transition:
+    opacity 0.22s cubic-bezier(0.34, 1.56, 0.64, 1),
+    transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+  z-index: 100;
+}
+
+.sidebar.is-collapsed .sidebar-btn:hover::after,
+.sidebar.is-collapsed .sidebar-btn:focus-visible::after,
+.sidebar.is-collapsed .sidebar-search:hover::after,
+.sidebar.is-collapsed .sidebar-search:focus-visible::after {
+  opacity: 1;
+  transform: translate3d(0, -50%, 0) scale(1);
+}
+
+.sidebar.is-collapsed .sidebar-btn:not([data-tooltip])::after,
+.sidebar.is-collapsed .sidebar-btn[data-tooltip=""]::after,
+.sidebar.is-collapsed .sidebar-search:not([data-tooltip])::after,
+.sidebar.is-collapsed .sidebar-search[data-tooltip=""]::after {
+  display: none;
+}
+
+/* Expanded Bottom Section: Fixed 234px width so children NEVER resize during animation */
+.sidebar-expanded-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 234px;
+  min-width: 234px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  contain: layout style paint;
+}
+
+.sidebar-divider {
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 0 6px;
+  flex-shrink: 0;
+}
+
+.sidebar-import {
+  padding: 0 4px;
+  flex-shrink: 0;
+}
+
+.sidebar-import-button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 14px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.sidebar-playlists {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+}
+
+.sidebar-heading {
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.42);
+  letter-spacing: 1.2px;
+  padding-left: 10px;
+  margin-bottom: 4px;
+  white-space: nowrap;
+}
+
+.sidebar-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding-left: 10px;
+  white-space: nowrap;
+}
+
+.playlist-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  content-visibility: auto;
+  contain-intrinsic-size: 0 42px;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.playlist-row:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: var(--text-main);
+}
+
+.playlist-row.is-active {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.06) 100%);
+  border-color: rgba(255, 255, 255, 0.15);
+  color: var(--text-main);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.playlist-row-cover {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+/* New playlists have no artwork yet, so give them a tile that matches the
+   image rows rather than collapsing the row's height. */
+.playlist-row-cover-empty {
+  background: rgba(255, 255, 255, 0.08);
+  display: inline-block;
+}
+
+.playlist-row-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+
+.playlist-del {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.playlist-row:hover .playlist-del,
+.playlist-row:focus-within .playlist-del {
+  opacity: 1;
+}
+
+.playlist-del:hover,
+.playlist-del:focus-visible {
+  color: #e11d48;
+}
+
+/* Rename/edit affordance, revealed on the same hover as delete. */
+.playlist-edit {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  padding: 2px 4px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.playlist-row:hover .playlist-edit,
+.playlist-row:focus-within .playlist-edit {
+  opacity: 1;
+}
+
+.playlist-edit:hover,
+.playlist-edit:focus-visible {
+  color: var(--accent-color);
+}
+
+/* Play All, Edit and Offline share a row so the header actions read as one group. */
+.playlist-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The button spans an icon and a live percentage, so it needs the same flex
+   alignment the other glass buttons already rely on. */
+.playlist-offline-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.playlist-offline-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.playlist-offline-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.is-spinning {
+  animation: spin 1s linear infinite;
+}
+
+/* Player bar */
+.player-bar {
+  height: 90px;
+  flex-shrink: 0;
+  min-width: 0;
+  margin: 0 12px 12px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  z-index: 1000;
+  /* Neutral glass, overriding .glass: the transport is the one surface that
+     must not pick up the cover's accent. .glass paints an inset edge in
+     --ambient-accent-glow, which is sampled per track and read as a yellow-green
+     glow around the bar on monochrome and dark artwork. Green is now reserved
+     for the progress fill and active controls. No !important needed: this rule
+     comes after .glass at the same specificity. */
+  background: rgba(18, 18, 22, 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top-color: rgba(255, 255, 255, 0.1);
+  box-shadow: none;
+}
+
+.player-bar-track {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  /* Shares leftover space with the other two sections and shrinks with the
+     window; a fixed 25/45/25 split overflows below the minimum window size. */
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.player-bar-cover {
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.player-bar-track-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.player-bar-title {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-bar-artist {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-bar-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  flex: 2 1 0;
+  max-width: 600px;
+  min-width: 0;
+}
+
+.player-bar-buttons {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.player-bar-seek {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.player-bar-seek input {
+  flex: 1;
+}
+
+/* Played portion in green, the rest in the glass grey. --progress is written by
+   PlayerBar from the playback clock. Scoped to the seek bar so the volume
+   slider keeps its plain track. */
+.player-bar-seek input[type="range"] {
+  appearance: none;
+  height: 4px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.player-bar-seek input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    #1db954 0%,
+    #1db954 var(--progress, 0%),
+    rgba(255, 255, 255, 0.2) var(--progress, 0%),
+    rgba(255, 255, 255, 0.2) 100%
+  );
+  transition: background 0.15s linear;
+}
+
+.player-bar-seek input[type="range"]:hover::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    #2ee87a 0%,
+    #2ee87a var(--progress, 0%),
+    rgba(255, 255, 255, 0.3) var(--progress, 0%),
+    rgba(255, 255, 255, 0.3) 100%
+  );
+}
+
+.player-bar-time {
+  font-size: 11px;
+  color: var(--text-muted);
+  width: 35px;
+}
+
+.player-bar-time:first-child {
+  text-align: right;
+}
+
+.player-bar-stream {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 13px;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.player-bar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.player-bar-volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.player-bar-volume input {
+  width: 90px;
+}
+
+/* Skipped-track notification. Sits under the title bar so it never covers the
+   playlist rows or the transport. */
+.track-toast {
+  position: fixed;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1100;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 460px;
+  padding: 12px 14px;
+  background: rgba(15, 15, 15, 0.75);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: 12px;
+  backdrop-filter: blur(25px);
+  -webkit-backdrop-filter: blur(25px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  animation: fadeIn 0.2s ease-out;
+}
+
+.track-toast[data-kind="stalled"] {
+  border-color: rgba(234, 179, 8, 0.5);
+}
+
+.track-toast-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.track-toast-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fca5a5;
+}
+
+.track-toast[data-kind="stalled"] .track-toast-title {
+  color: #facc15;
+}
+
+.track-toast-detail {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.track-toast-dismiss {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.track-toast-dismiss:hover {
+  color: #fff;
+}
+
+/* Add-to-playlist dropdown.
+ *
+ * Rendered through a portal on <body> and positioned with `fixed` against the
+ * button's viewport rect, because inside the list it was clipped: .app-view is
+ * a scroll container and .song-row sets content-visibility, both of which clip
+ * an in-flow dropdown. Top/left/bottom are supplied inline by the component.
+ */
+.song-menu {
+  position: fixed;
+  z-index: 50;
+  width: 240px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: rgba(18, 18, 22, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(25px);
+  -webkit-backdrop-filter: blur(25px);
+}
+
+.song-menu-empty {
+  padding: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.song-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: var(--text-main);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.song-menu-item:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.song-menu-cover {
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.song-menu-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.song-menu-item:first-child .song-menu-icon {
+  color: var(--accent-color);
+}
+
+.song-menu-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 2px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px 8px 0 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.song-menu-back:hover {
+  color: var(--text-main);
+}
+
+.song-menu-cover-empty {
+  display: inline-block;
+}
+
+.song-menu-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Search view states */
+.search-hint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.search-error {
+  color: #fca5a5;
+}
+
+.search-failure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+/* yt-dlp's own stderr, verbatim: this is the only thing that explains a
+   failure, so it is shown rather than swallowed. */
+.search-detail {
+  display: block;
+  max-width: 100%;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.search-summary {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.search-spinner {
+  animation: spin 1s linear infinite;
+}
+
+/* Recent searches, shown only in the idle state.
+ *
+ * .search-hint is a centred flex row, so this has to claim the width itself
+ * (flex: 1 + min-width: 0) before it can stack its own rows inside it.
+ */
+.search-history {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+}
+
+.search-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.search-history-title {
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.search-history-clear {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: color 0.15s ease;
+}
+
+.search-history-clear:hover {
+  color: var(--text-main);
+}
+
+.search-history-clear:focus-visible,
+.search-history-item:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
+
+.search-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.search-history-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.search-history-item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-history-item svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.search-history-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.search-history-item:hover svg {
+  color: var(--accent-color);
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Transient app messages. Stacked above the transport so they never cover it. */
+.toast-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 114px;
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 360px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text-main);
+  background: rgba(18, 18, 22, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(25px);
+  -webkit-backdrop-filter: blur(25px);
+  pointer-events: auto;
+  animation: fadeIn 0.2s ease-out;
+}
+
+.toast[data-tone="success"] {
+  border-color: rgba(45, 212, 191, 0.45);
+  color: #ccfbf1;
+}
+
+.toast[data-tone="error"] {
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+}
+
+.toast-message {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toast-dismiss {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  padding: 0;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.toast-dismiss:hover {
+  opacity: 1;
+}
+
+/* Modal shell. Shared by the import and create-playlist dialogs. */
+./* Create-playlist button, sitting with the view tabs. */
+.app-create-playlist {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.app-create-playlist svg {
+  flex-shrink: 0;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: fadeIn 0.2s ease-out;
+}
+
+.create-playlist-dialog {
+  width: 420px;
+  max-width: 100%;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
+}
+
+.create-playlist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.create-playlist-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.create-playlist-heading h3 {
+  font-size: 17px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.create-playlist-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.create-playlist-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.create-playlist-form input {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 12px 16px;
+  color: #fff;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.create-playlist-form input:focus {
+  border-color: var(--accent-color);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.create-playlist-form input[aria-invalid="true"] {
+  border-color: #e11d48;
+}
+
+.create-playlist-error {
+  margin: 0;
+  font-size: 12px;
+  color: #fca5a5;
+}
+
+.create-playlist-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+/* Persistence warning. Sits above the transport so it never covers it. */
+.storage-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 114px;
+  transform: translateX(-50%);
+  z-index: 1001;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 720px;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.55);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  border-radius: 10px;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.storage-notice-dismiss {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+/* Lyrics */
+/* Lyrics take over the content area: the sidebar steps aside, the player bar
+   stays put. */
+.app-shell.is-immersive .sidebar {
+  display: none;
+}
+
+/* In-flow card again, not a window overlay: it fills the space the sidebar
+   left behind and keeps the app's glass framing. */
+.lyrics-view {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 32px 28px;
+  border-radius: 16px;
+  overflow: hidden;
+  transition: --accent-color 0.5s ease;
+  position: relative;
+}
+
+/* Everything readable sits above the background. */
+.lyrics-view-header,
+.lyrics-view-stage {
+  position: relative;
+  z-index: 10;
+}
+
+/* The playing track's artwork as a full-bleed wash behind the lyrics.
+   An <img> rather than a CSS background so Electron composites it reliably. */
+.lyrics-blur {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* Stands in for the artwork when the track has none, so the panel is never
+     a flat black hole. */
+  background:
+    radial-gradient(120% 100% at 20% 0%, color-mix(in srgb, var(--ambient-accent) 22%, transparent), transparent 70%),
+    linear-gradient(160deg, #23212c, #18161e);
+}
+
+/* Soft enough that the artwork still reads as the cover, dark enough that
+   white lyrics stay legible over it. The blur also covers the upscale of the
+   300px covers this app stores. */
+.lyrics-blur-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(18px) brightness(0.5) saturate(1.15);
+  transform: scale(1.1);
+  transition: filter 0.7s ease-in-out;
+  /* Opacity only: the shared fadeIn animation also moves the image, and that
+     would drop the scale that keeps the blurred edges out of sight. */
+  animation: lyricsCoverFade 0.4s ease-out;
+}
+
+@keyframes lyricsCoverFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Scrim: darker under the artwork on the left, so the sharp card reads as its
+   own layer on top of the wash. The right side keeps at least the darkness the
+   flat scrim had, so the dimmed "upcoming" lines stay readable over a
+   background that is now brighter and shows more detail. */
+.lyrics-blur-tint {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 100% at 14% 50%, rgba(0, 0, 0, 0.68), rgba(0, 0, 0, 0.46) 55%, rgba(0, 0, 0, 0.58));
+}
+
+.lyrics-view-header {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-shrink: 0;
+  margin-bottom: 16px;
+}
+
+.lyrics-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.lyrics-close:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+/* The lyrics are timed for another recording of the song, so they sit behind
+   the voice. Nothing can line them up on its own, so the note says so and
+   points at the control that can. */
+.lyrics-master-note {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+/* Two columns: the record on the left, the words on the right. */
+.lyrics-view-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(220px, 34%) 1fr;
+  gap: 32px;
+}
+
+.lyrics-view-player {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.lyrics-view-artwork {
+  width: min(260px, 100%);
+  /* The square comes from the ratio, so the placeholder matches the artwork. */
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 16px;
+  object-fit: cover;
+  /* Its own edge over the blurred wash: the card reads as a layer on top of
+     the background rather than part of it. */
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(0, 0, 0, 0.35);
+  margin-bottom: 6px;
+}
+
+.lyrics-view-player .lyrics-view-title {
+  font-size: 22px;
+  line-height: 1.3;
+}
+
+.lyrics-view-player .lyrics-view-artist {
+  font-size: 14px;
+  margin: 0;
+}
+
+.lyrics-view-title {
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.lyrics-view-artist {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+/* Clips the column. Scrolling is deliberately not used: the sung line is brought
+   to the middle with a transform on the column instead, which keeps the motion on
+   the compositor and independent of the browser's own scroll easing. */
+/* The lyrics are a real scroll container: the wheel and a touch drag move them
+   the way the user expects. The scrollbar itself is hidden so the column stays
+   clean - the sung line is the only position indicator there is. */
+.lyrics-view-canvas {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  position: relative;
+  /* room for the column to travel in either direction without being clipped */
+  min-height: 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.lyrics-view-canvas::-webkit-scrollbar {
+  display: none;
+}
+
+.lyrics-view-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  padding: 45vh 0;
+  text-align: center;
+}
+
+.lyric-line {
+  cursor: pointer;
+  max-width: 700px;
+  font-size: 22px;
+  line-height: 1.35;
+  transition:
+    color 0.3s ease,
+    opacity 0.3s ease,
+    transform 0.3s ease,
+    filter 0.3s ease,
+    font-weight 0.3s ease;
+}
+
+/* A line under the cursor reads as tappable, and lifts out of the dimmed
+   "upcoming" state enough to show it is a target. */
+.lyric-line:hover {
+  color: rgba(255, 255, 255, 0.95);
+  filter: none;
+  opacity: 1;
+}
+
+.lyric-line.upcoming:hover {
+  transform: scale(1);
+}
+
+.lyric-line.active {
+  color: #fff;
+  font-size: 28px;
+  font-weight: 700;
+  transform: scale(1.05);
+  filter: none;
+  opacity: 1;
+  text-shadow: 0 0 20px var(--ambient-accent-glow);
+  transition: none;
+}
+
+/* Everything the song has not reached yet, and everything behind it: dimmed and
+   pushed back so the sung line reads first. */
+.lyric-line.upcoming {
+  color: rgba(255, 255, 255, 0.55);
+  /* over the blurred artwork wash the old 0.35 dropped the unsung lines to
+     roughly a fifth alpha, which is unreadable rather than quiet */
+  opacity: 0.55;
+  filter: blur(0.5px);
+  transform: scale(0.95);
+}
+
+/* The words of a sung line are laid out with a gap rather than with spaces
+   between them. Whitespace at the end of an inline-block is discarded, so the
+   trailing space that used to follow each word was dropped and the words ran
+   together. A gap does not depend on the text at all. */
+.lyric-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15em 0.5em;
+}
+
+.lyric-word {
+  display: inline-block;
+  /* A word never breaks across lines, so punctuation stays with its word. */
+  white-space: nowrap;
+  color: var(--text-muted);
+  transition:
+    color 0.35s ease,
+    opacity 0.35s ease,
+    transform 0.35s ease,
+    filter 0.35s ease,
+    background 0.5s ease;
+}
+
+/* Everything around the word being sung stays a quiet grey, so the glowing word
+   reads instantly as it moves along the line. */
+.lyric-line.active .lyric-word {
+  color: #9ca3af;
+}
+
+/* The word being sung right now: a bright emerald-to-cyan-to-white ramp, heavier
+   than the line, and throwing its own light.
+   The glow is a filter rather than a text-shadow on purpose - the text is filled
+   with a gradient and made transparent, and a text-shadow drawn behind
+   transparent text would not be visible at all. drop-shadow follows the glyphs
+   themselves, so the light follows the shape of the letter. */
+/* The word being sung right now: pure clean white text with zero blur, drop-shadow, or glow. */
+.lyric-word.is-current {
+  color: #ffffff;
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  -webkit-text-fill-color: initial;
+  opacity: 1 !important;
+  font-weight: 800;
+  transform: scale(1.05);
+  filter: none;
+  text-shadow: none;
+  box-shadow: none;
+}
+
+.lyrics-view-empty {
+  color: var(--text-muted);
+  font-size: 18px;
+  margin-top: 100px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.lyrics-source {
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+/* Sync settings popover: anchored to the header, so nothing floats over
+   the lyrics themselves. */
+.lyrics-view-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.lyrics-sync {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lyrics-sync-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lyrics-offset-display {
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.lyrics-offset-btn-quick {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+
+.lyrics-offset-btn-quick:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text-main);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.lyrics-offset-btn-quick:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.lyrics-sync-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+}
+
+.lyrics-sync-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.lyrics-sync-toggle:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text-main);
+}
+
+.lyrics-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: rgba(18, 18, 22, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(25px);
+  -webkit-backdrop-filter: blur(25px);
+}
+
+.lyrics-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lyrics-popover-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  width: 46px;
+  flex-shrink: 0;
+}
+
+.lyrics-popover input[type="range"] {
+  flex: 1;
+  min-width: 60px;
+}
+
+.lyrics-offset-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.lyrics-offset-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text-main);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.lyrics-offset-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.lyrics-offset-value {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  min-width: 44px;
+  text-align: right;
+}
+
+/* Unsynced lyrics: a readable block rather than one line per row, since there
+   are no timestamps to follow along with. */
+.lyrics-plain {
+  width: 100%;
+  max-width: 700px;
+  margin: 0;
+  font-family: inherit;
+  font-size: 18px;
+  line-height: 2;
+  color: rgba(255, 255, 255, 0.72);
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: center;
+  user-select: text;
+}
+
+/* Queue Panel */
+.queue-panel-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  z-index: 1000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 100px;
+}
+
+.queue-panel {
+  width: min(480px, 90vw);
+  max-height: 500px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  overflow: hidden;
+  animation: slideUp 0.2s ease-out;
+}
+
+@keyframes slideUp {
+  from { transform: translateY(20px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.queue-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.queue-panel-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.queue-panel-empty {
+  padding: 60px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-muted);
+}
+
+.queue-panel-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  min-height: 0;
+}
+
+.queue-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  transition: background 0.15s;
+}
+
+.queue-panel-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.queue-panel-cover {
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.queue-panel-cover-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.queue-panel-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.queue-panel-track-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.queue-panel-track-artist {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.queue-panel-footer {
+  padding: 12px 20px;
+  border-top: 1px solid var(--glass-border);
+  display: flex;
+  justify-content: center;
+}

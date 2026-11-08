@@ -1,0 +1,99 @@
+import React, { memo, useCallback } from 'react';
+import { Check, Heart, MoreHorizontal } from 'lucide-react';
+import { formatTime } from '../services/formatTime';
+
+// Rows are memoized on purpose: a playlist can hold hundreds of tracks, and the
+// only state that changes during playback lives outside this subtree. Every
+// prop must stay referentially stable for the memo to hold.
+// onRemove is optional: its presence is what makes the row a playlist row, and
+// it is what puts "Remove from this playlist" in the menu.
+function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, onMenu, onSelect, onHint }) {
+  // A track without a direct URL is still playable when the resolver is
+  // expected to produce one - that is every search result and yt-dlp import.
+  const canPlay = Boolean(track.audioUrl) || track.requiresFullAudio === true;
+
+  const handleClick = useCallback(() => {
+    if (!canPlay) {
+      console.warn('[SiddTify] No playable audio for track:', track.title);
+      return;
+    }
+    onSelect(track);
+  }, [canPlay, onSelect, track]);
+
+  const handleLike = useCallback((event) => {
+    event.stopPropagation();
+    onToggleLiked(track);
+  }, [onToggleLiked, track]);
+
+  // The button's own position is handed to the menu so it can be anchored
+  // outside the list's scroll container.
+  const handleMenu = useCallback((event) => {
+    event.stopPropagation();
+    onMenu(track, event.currentTarget.getBoundingClientRect());
+  }, [onMenu, track]);
+
+  // Resolving the stream costs about three seconds, so it starts while the
+  // pointer is still resting here rather than on the click. The player debounces
+  // this, so sweeping the cursor down a list does not spawn anything per row.
+  const handleEnter = useCallback(() => {
+    if (!canPlay) return;
+    onHint(track);
+  }, [canPlay, onHint, track]);
+
+  return (
+    <div
+      className={`song-row${isActive ? ' is-active' : ''}${canPlay ? '' : ' is-unplayable'}`}
+      onClick={handleClick}
+      onMouseEnter={handleEnter}
+      aria-current={isActive ? 'true' : undefined}
+    >
+      <span className="song-index">{index + 1}</span>
+      {track.cover && (
+        // loading="lazy" is the whole reason this list is affordable. A 97 track
+        // playlist used to request and decode every cover the moment it opened -
+        // 98 images, 129 MB of decoded bitmaps - for rows that are 45px tall and
+        // mostly scrolled out of view, all competing with the audio stream for
+        // bandwidth. decoding="async" keeps that decode off the frame that shows
+        // the image.
+        <img src={track.cover} alt="" className="song-cover" loading="lazy" decoding="async" width="45" height="45" />
+      )}
+      <div className="song-meta">
+        <h4 className="song-title">
+          {track.title}
+          {/* A copy on disk, so this row plays with no connection. Labelled for
+              screen readers rather than left as a bare tick. */}
+          {isOffline && (
+            <span className="song-offline-badge" title="Available offline" aria-label="Available offline">
+              <Check size={12} />
+            </span>
+          )}
+        </h4>
+        <p className="song-artist">
+          {track.artist}
+          {track.previewOnly && <span title="Only the 30-second Spotify preview is available"> · preview</span>}
+        </p>
+      </div>
+      <span className="song-duration">{formatTime(track.duration)}</span>
+      <button
+        className={`song-like${isLiked ? ' is-liked' : ''}`}
+        aria-label={isLiked ? `Remove ${track.title} from Liked Songs` : `Save ${track.title} to Liked Songs`}
+        aria-pressed={Boolean(isLiked)}
+        title={isLiked ? 'Saved to Liked Songs' : 'Save to Liked Songs'}
+        onClick={handleLike}
+      >
+        {isLiked ? <Check size={16} /> : <Heart size={16} />}
+      </button>
+      <button
+        className="song-menu-trigger"
+        aria-label={`More options for ${track.title}`}
+        aria-haspopup="menu"
+        title="More options"
+        onClick={handleMenu}
+      >
+        <MoreHorizontal size={16} />
+      </button>
+    </div>
+  );
+}
+
+export default memo(SongRow);
