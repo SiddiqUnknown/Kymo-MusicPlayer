@@ -4,6 +4,7 @@
   "description": "SiddTify - Custom Spotify-like Desktop Music Player (Tauri)",
   "productName": "SiddTify",
   "scripts": {
+    "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
     "tauri:dev": "tauri dev",
