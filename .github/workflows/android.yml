@@ -87,6 +87,22 @@ jobs:
       - name: Initialize Tauri Android project
         run: npx tauri android init --ci
 
+      - name: Generate Android launcher icons from SiddTify logo
+        run: |
+          set -euo pipefail
+          npx tauri icon assets/icon-manifest.json
+          RES_DIR="src-tauri/gen/android/app/src/main/res"
+          if [ -d "src-tauri/icons/android" ]; then
+            cp -rf src-tauri/icons/android/mipmap-* "$RES_DIR/"
+          fi
+          mkdir -p "$RES_DIR/values"
+          cat <<'EOF' > "$RES_DIR/values/ic_launcher_background.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#101016</color>
+          </resources>
+          EOF
+
       - name: Patch AndroidManifest.xml for offline audio & playback permissions
         run: node scripts/patch-android-manifest.mjs
 

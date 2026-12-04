@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Coffee, Download, Loader2, Music, Play, Plus, PlusSquare, RefreshCw, Search, X } from 'lucide-react';
+import { ChevronLeft, Coffee, Download, Loader2, Music, Play, Plus, PlusSquare, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import Sidebar from './components/Sidebar';
 import PlayPulseLogo from './components/PlayPulseLogo';
 import ImportModal from './components/ImportModal';
@@ -511,9 +511,20 @@ useMediaSession(currentTrack);
     setPlaylists(prev => prev.filter(pl => pl.id !== id));
     if (selectedPlaylist?.id === id) {
       setSelectedPlaylist(null);
-      setCurrentView('home');
+      setCurrentView('library');
     }
+    showToast(`Deleted ${playlist.name}`);
   }, [playlists, selectedPlaylist]);
+
+  const handleClearPlaylistSongs = useCallback((id) => {
+    const playlist = playlists.find(pl => pl.id === id);
+    if (!playlist || !window.confirm(`Remove all songs from "${playlist.name}"?`)) return;
+    commitLibraryChange(
+      playlists.map(pl => (pl.id === id ? { ...pl, songs: [] } : pl)),
+      id
+    );
+    showToast(`Cleared ${playlist.name}`);
+  }, [commitLibraryChange, playlists]);
 
   const handleDeleteSong = useCallback((playlistId, song) => {
     commitLibraryChange(playlists.map(pl => (
@@ -2032,6 +2043,28 @@ return () => { cancelled = true; };
                           <span className="playlist-offline-count">
                             {offlineProgress.done}/{offlineProgress.total}
                           </span>
+                        )}
+                        {selectedPlaylist && selectedPlaylist.id !== LIKED_SONGS_ID && (
+                          <button
+                            type="button"
+                            className="btn-glass btn-danger-glass"
+                            onClick={() => handleDeletePlaylist(selectedPlaylist.id)}
+                            title="Delete this playlist"
+                          >
+                            <Trash2 size={15} />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                        {selectedPlaylist && selectedPlaylist.id === LIKED_SONGS_ID && (playlistSongs?.length ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            className="btn-glass btn-danger-glass"
+                            onClick={() => handleClearPlaylistSongs(selectedPlaylist.id)}
+                            title="Clear all songs from Liked Songs"
+                          >
+                            <Trash2 size={15} />
+                            <span>Clear</span>
+                          </button>
                         )}
 
                       </div>
