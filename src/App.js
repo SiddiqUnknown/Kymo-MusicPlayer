@@ -388,18 +388,26 @@ useMediaSession(currentTrack);
       if (cancelled) return;
 
       if (result.status === 'loaded') {
+        // Clear stale previewOnly flags saved by earlier Spotify imports so
+        // full-audio tracks stop displaying "· preview" in the playlist rows.
+        const cleaned = result.playlists.map(pl => ({
+          ...pl,
+          songs: Array.isArray(pl.songs)
+            ? pl.songs.map(s => (s?.requiresFullAudio && s?.previewOnly ? { ...s, previewOnly: false } : s))
+            : []
+        }));
         // May legitimately be empty: the user deleted every playlist.
-        setPlaylists(result.playlists);
+        setPlaylists(cleaned);
         setPlaylistsStatus('loaded');
 
 // Playlists saved before per-track artwork existed still point at the
         // playlist cover, and covers saved before the app requested thumbnails
         // the size it draws are oversized. Both are fixed in one pass, then
         // persisted by the effect below.
-        fillMissingCovers(result.playlists).then(({ playlists: next, filled, stripped, downsized }) => {
+        fillMissingCovers(cleaned).then(({ playlists: next, filled, stripped, downsized }) => {
           if (!cancelled && (filled > 0 || stripped > 0 || downsized > 0)) {
             setPlaylists((current) => {
-              if (current === result.playlists) return next;
+              if (current === cleaned) return next;
               return current;
             });
           }

@@ -481,11 +481,13 @@ async fn probe_innertube_url(
     }
 
     let client = get_innertube_probe_client();
+    // Probe with unbounded Range: bytes=0- matching HTML5 <audio> on Android WebView
+    // so PO-token-gated URLs (which 206 on 0-1023 but 403 on 0-) are rejected here.
     let probe_res = tokio::select! {
         res = client
             .get(url)
             .header(reqwest::header::USER_AGENT, user_agent)
-            .header("Range", "bytes=0-1023")
+            .header("Range", "bytes=0-")
             .send() => res,
         _ = cancel_rx.wait_for(|g| *g != my_gen) => return Err("aborted"),
     };

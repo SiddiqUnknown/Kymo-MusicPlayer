@@ -21,6 +21,9 @@ const PREFETCH_DEPTH = 2;
 // has no natural end: a long session that skips through unplayable tracks would
 // otherwise keep one more entry per track, forever.
 const MAX_TRACKED_FAILURES = 50;
+// Stop auto-skipping after a short streak of failures rather than chewing
+// through a 100-song playlist when the network or provider is unreachable.
+const MAX_CONSECUTIVE_FAILURES = 3;
 // iTunes previews are 30s. A resolved "full audio" stream shorter than this is
 // a clip, so the player re-resolves instead of playing it as the whole song.
 const PREVIEW_MAX_SECONDS = 35;
@@ -99,6 +102,7 @@ export class AudioPlayerService {
     this.shuffleVisited = new Set();
     this.loadGeneration = 0;
     this.wantsPlay = false;
+    this.isResolving = false;
     this.initAudio();
   }
 
@@ -363,22 +367,28 @@ export class AudioPlayerService {
     this.advanceAfterFailure();
   }
 
-  // Skipping is only safe while something in the queue can still play. After a
-  // full pass of failures the queue is exhausted, so stop instead of looping.
+  // Skipping is only safe while the user still wants playback and something in
+  // the queue can still play. Cap the streak so a network/provider outage stops
+  // cleanly instead of cascading through every song in a large playlist.
   advanceAfterFailure() {
+    if (!this.wantsPlay) {
+      this.consecutiveFailures = 0;
+      return;
+    }
     this.consecutiveFailures++;
     if (this.queue.length === 0) {
       this.pause();
       return;
     }
-    if (this.consecutiveFailures >= this.queue.length) {
+    const maxStreak = Math.min(this.queue.length, MAX_CONSECUTIVE_FAILURES);
+    if (this.consecutiveFailures >= maxStreak) {
       this.consecutiveFailures = 0;
-      console.warn('[AudioPlayer] No playable track left in the queue');
+      console.warn('[AudioPlayer] Stopping after consecutive unplayable tracks');
       this.pause();
       this.notify('queueexhausted');
       return;
     }
-    this.next();
+    this.next({ fromFailure: true });
   }
 
   cancelPrefetch() {
@@ -520,12 +530,14 @@ this.prefetchTimer = setTimeout(() => {
     }
 
     this.stopCurrentAudio();
+    this.isResolving = true;
     this.notify('resolving', { track, isRetry });
     this.currentTrack = track;
 
     const resolution = await this.resolveStream(track, { forceRefresh });
 
     if (generation !== this.loadGeneration || trackKey(this.queue[this.currentIndex]) !== requestedKey) return null;
+    this.isResolving = false;
 
     if (resolution.track) {
       this.loadTrack(resolution.track);
@@ -535,7 +547,7 @@ this.prefetchTimer = setTimeout(() => {
     }
 
     if (resolution.reason === 'aborted') {
-      if (generation !== this.loadGeneration) return null;
+      if (generation !== this.loadGeneration || !this.wantsPlay) return null;
       if (!isRetry && this.canRetry(track)) return this.retryTrack(track);
     }
 
@@ -543,7 +555,7 @@ this.prefetchTimer = setTimeout(() => {
     if (!hasFallbackUrl) {
       // Nothing to fall back to. Retry once with a fresh lookup before
       // declaring the track unplayable.
-      if (!isRetry && this.canRetry(track)) return this.retryTrack(track);
+      if (!isRetry && this.wantsPlay && this.canRetry(track)) return this.retryTrack(track);
       this.giveUpOn(track, resolution.reason);
       return null;
     }
@@ -554,9 +566,10 @@ this.prefetchTimer = setTimeout(() => {
       return null;
     }
 
-    this.loadTrack(track);
+    const previewFallback = track.requiresFullAudio ? { ...track, previewOnly: true } : track;
+    this.loadTrack(previewFallback);
     this.schedulePrefetch();
-    return track;
+    return previewFallback;
   }
 
   generateShuffledIndices() {
@@ -658,6 +671,17 @@ this.prefetchTimer = setTimeout(() => {
     // player should do nothing rather than ask the element to play no source.
     if (!this.audio || !this.currentTrack) return;
     this.wantsPlay = true;
+    // If playback was paused/cancelled mid-resolve, no src is loaded yet: re-trigger load.
+    if (!this.audio.getAttribute('src') && this.queue[this.currentIndex]) {
+      this.loadCurrentTrack().then(track => {
+        if (track && this.wantsPlay && this.audio?.getAttribute('src')) {
+          this.audio.play().catch(e => {
+            if (e?.name !== 'AbortError') console.error('Play failed:', e);
+          });
+        }
+      });
+      return;
+    }
     this.audio.play().catch(e => {
       if (e?.name !== 'AbortError') console.error('Play failed:', e);
     });
@@ -665,11 +689,20 @@ this.prefetchTimer = setTimeout(() => {
 
   pause() {
     this.wantsPlay = false;
+    this.isResolving = false;
+    this.consecutiveFailures = 0;
+    // Invalidate any in-flight stream resolve/retry so pausing stops a failing
+    // skip-loop immediately instead of advancing to the next song.
+    this.loadGeneration += 1;
+    this.cancelPrefetch();
+    this.cancelHint();
     if (this.audio) this.audio.pause();
+    this.isPlaying = false;
+    this.notify('pause');
   }
 
   togglePlay() {
-    if (this.isPlaying) this.pause();
+    if (this.isPlaying || this.wantsPlay || this.isResolving) this.pause();
     else this.play();
   }
 
@@ -713,21 +746,25 @@ this.prefetchTimer = setTimeout(() => {
     return this.upNext;
   }
 
-  next() {
+  next({ fromFailure = false } = {}) {
+    if (!fromFailure) {
+      this.consecutiveFailures = 0;
+      this.wantsPlay = true;
+    }
     const queued = this.upNext[0];
     if (queued) {
       this.upNext = this.upNext.slice(1);
       this.notify('queuechange', { upNext: this.upNext });
       if (this.queue.length === 0) {
         this.setQueue([queued], 0).then(track => {
-          if (track) this.play();
+          if (track && this.wantsPlay) this.play();
         });
       } else {
-            this.queue.splice(this.currentIndex + 1, 0, queued);
-            this.currentIndex += 1;
+        this.queue.splice(this.currentIndex + 1, 0, queued);
+        this.currentIndex += 1;
         if (this.shuffle) this.insertShuffledIndex(this.currentIndex, this.currentIndex - 1);
         this.loadCurrentTrack().then(track => {
-          if (track) this.play();
+          if (track && this.wantsPlay) this.play();
         });
       }
       return;
@@ -735,18 +772,20 @@ this.prefetchTimer = setTimeout(() => {
     if (this.queue.length === 0) return;
     this.currentIndex = this.getNextIndex();
     this.loadCurrentTrack().then(track => {
-      if (track) this.play();
+      if (track && this.wantsPlay) this.play();
     });
   }
 
   previous() {
     if (this.queue.length === 0) return;
+    this.consecutiveFailures = 0;
+    this.wantsPlay = true;
     if (this.audio && this.audio.currentTime > 3) {
       this.seek(0);
     } else {
       this.currentIndex = this.getPrevIndex();
       this.loadCurrentTrack().then(track => {
-        if (track) this.play();
+        if (track && this.wantsPlay) this.play();
       });
     }
   }

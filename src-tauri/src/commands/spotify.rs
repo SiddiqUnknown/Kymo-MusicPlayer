@@ -734,7 +734,7 @@ async fn fetch_playlist_via_web_api(client: &Client, playlist_id: &str) -> Resul
                 "cover": cover,
                 "spotifyUri": uri,
                 "audioUrl": preview,
-                "previewOnly": preview.is_some(),
+                "previewOnly": false,
                 "requiresFullAudio": true,
                 "lyrics": []
             }));
@@ -856,7 +856,7 @@ async fn fetch_playlist_via_embed(client: &Client, raw_url: &str, playlist_id: &
             "duration": duration,
             "spotifyUri": uri,
             "audioUrl": preview,
-            "previewOnly": preview.is_some(),
+            "previewOnly": false,
             "requiresFullAudio": true,
             "lyrics": []
         }));

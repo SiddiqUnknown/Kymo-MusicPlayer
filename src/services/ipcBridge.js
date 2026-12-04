@@ -518,7 +518,7 @@ export const parsePlaylist = async (url) => {
           spotifyUri: track.spotifyUri,
           sourcePageUrl: track.sourcePageUrl,
           audioUrl: track.audioUrl,
-          previewOnly: track.previewOnly === true,
+          previewOnly: false,
           requiresFullAudio: true,
           lyrics: Array.isArray(track.lyrics) ? track.lyrics : []
         }))

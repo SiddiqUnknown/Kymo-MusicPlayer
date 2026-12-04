@@ -1,25 +1,33 @@
 use crate::services::invidious::SongResult;
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const INNERTUBE_SEARCH_URL: &str = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false";
 const INNERTUBE_PLAYER_URL: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const INNERTUBE_BROWSE_URL: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
+const INNERTUBE_VISITOR_URL: &str = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false";
 
 const WEB_CLIENT_VERSION: &str = "2.20250219.01.00";
 const WEB_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const MOBILE_WEBVIEW_UA: &str =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
+const VISIONOS_UA: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const ANDROID_VR_UA: &str =
-    "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+    "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
 const IOS_UA: &str =
-    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+
+const VISITOR_DATA_TTL: Duration = Duration::from_secs(30 * 60);
 
 static API_CLIENT: OnceLock<Client> = OnceLock::new();
 static DOWNLOAD_CLIENT: OnceLock<Client> = OnceLock::new();
+static VISITOR_DATA_CACHE: OnceLock<Mutex<Option<(Instant, String)>>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 pub struct InnerTubeStream {
@@ -408,20 +416,42 @@ struct PlayerClientProfile {
 
 fn player_client_profiles() -> Vec<PlayerClientProfile> {
     vec![
+        // VISIONOS 1.02 currently serves direct, unbounded (Range: bytes=0-) audio
+        // streams accepted by Android WebView <audio> without PO-token 403s.
+        PlayerClientProfile {
+            tag: "visionos",
+            user_agent: VISIONOS_UA,
+            client_name_header: "101",
+            client_version_header: "1.02",
+            context: json!({
+                "client": {
+                    "clientName": "VISIONOS",
+                    "clientVersion": "1.02",
+                    "deviceMake": "Apple",
+                    "deviceModel": "RealityDevice17,1",
+                    "osName": "visionOS",
+                    "osVersion": "26.5.23O471",
+                    "userAgent": VISIONOS_UA,
+                    "hl": "en",
+                    "gl": "US"
+                }
+            }),
+        },
         PlayerClientProfile {
             tag: "android_vr",
             user_agent: ANDROID_VR_UA,
             client_name_header: "28",
-            client_version_header: "1.61.48",
+            client_version_header: "1.65.10",
             context: json!({
                 "client": {
                     "clientName": "ANDROID_VR",
-                    "clientVersion": "1.61.48",
+                    "clientVersion": "1.65.10",
                     "deviceMake": "Oculus",
                     "deviceModel": "Quest 3",
                     "osName": "Android",
                     "osVersion": "12L",
                     "androidSdkVersion": 32,
+                    "userAgent": ANDROID_VR_UA,
                     "hl": "en",
                     "gl": "US"
                 }
@@ -431,56 +461,102 @@ fn player_client_profiles() -> Vec<PlayerClientProfile> {
             tag: "ios",
             user_agent: IOS_UA,
             client_name_header: "5",
-            client_version_header: "20.10.4",
+            client_version_header: "21.26.4",
             context: json!({
                 "client": {
                     "clientName": "IOS",
-                    "clientVersion": "20.10.4",
+                    "clientVersion": "21.26.4",
                     "deviceMake": "Apple",
                     "deviceModel": "iPhone16,2",
                     "osName": "iPhone",
                     "osVersion": "18.3.2.22D82",
+                    "userAgent": IOS_UA,
                     "hl": "en",
                     "gl": "US"
-                }
-            }),
-        },
-        PlayerClientProfile {
-            tag: "tv_embedded",
-            user_agent: WEB_USER_AGENT,
-            client_name_header: "85",
-            client_version_header: "2.0",
-            context: json!({
-                "client": {
-                    "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                    "clientVersion": "2.0",
-                    "hl": "en",
-                    "gl": "US"
-                },
-                "thirdParty": {
-                    "embedUrl": "https://www.youtube.com"
                 }
             }),
         },
     ]
 }
 
+async fn get_visitor_data() -> Option<String> {
+    let cache = VISITOR_DATA_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((at, ref vd)) = *guard {
+            if at.elapsed() < VISITOR_DATA_TTL && !vd.is_empty() {
+                return Some(vd.clone());
+            }
+        }
+    }
+
+    let body = json!({
+        "context": {
+            "client": {
+                "clientName": "VISIONOS",
+                "clientVersion": "1.02",
+                "hl": "en",
+                "gl": "US"
+            }
+        }
+    });
+
+    let res = get_api_client()
+        .post(INNERTUBE_VISITOR_URL)
+        .header("User-Agent", VISIONOS_UA)
+        .json(&body)
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await
+        .ok()?;
+
+    if !res.status().is_success() {
+        return None;
+    }
+
+    let root: Value = res.json().await.ok()?;
+    let vd = root
+        .get("responseContext")
+        .and_then(|rc| rc.get("visitorData"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), vd.clone()));
+    }
+    Some(vd)
+}
+
 async fn request_player_json(
     video_id: &str,
     profile: &PlayerClientProfile,
+    visitor_data: Option<&str>,
 ) -> Result<Value, String> {
+    let mut context = profile.context.clone();
+    if let Some(vd) = visitor_data {
+        if let Some(client_obj) = context.get_mut("client").and_then(|c| c.as_object_mut()) {
+            client_obj.insert("visitorData".to_string(), Value::String(vd.to_string()));
+        }
+    }
+
     let body = json!({
         "videoId": video_id,
-        "context": profile.context,
+        "context": context,
         "contentCheckOk": true,
         "racyCheckOk": true
     });
 
-    let res = get_api_client()
+    let mut req = get_api_client()
         .post(INNERTUBE_PLAYER_URL)
         .header("User-Agent", profile.user_agent)
         .header("X-YouTube-Client-Name", profile.client_name_header)
-        .header("X-YouTube-Client-Version", profile.client_version_header)
+        .header("X-YouTube-Client-Version", profile.client_version_header);
+    if let Some(vd) = visitor_data {
+        req = req.header("X-Goog-Visitor-Id", vd);
+    }
+
+    let res = req
         .json(&body)
         .timeout(Duration::from_secs(6))
         .send()
@@ -496,16 +572,43 @@ async fn request_player_json(
         .map_err(|e| format!("{}:json-failed:{}", profile.tag, e))
 }
 
+async fn probe_webview_stream_url(url: &str) -> bool {
+    let resp = match get_api_client()
+        .get(url)
+        .header("User-Agent", MOBILE_WEBVIEW_UA)
+        .header("Range", "bytes=0-")
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return false,
+    };
+
+    let status = resp.status();
+    if status != StatusCode::OK && status != StatusCode::PARTIAL_CONTENT {
+        return false;
+    }
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    !(content_type.starts_with("text/") || content_type.contains("mpegurl"))
+}
+
 pub async fn resolve_innertube_stream(video_id: &str) -> Result<InnerTubeStream, String> {
     let vid = video_id.trim();
     if vid.is_empty() {
         return Err("empty-video-id".to_string());
     }
 
+    let visitor_data = get_visitor_data().await;
     let mut last_err = "innertube-no-client-succeeded".to_string();
 
     for profile in player_client_profiles() {
-        let data = match request_player_json(vid, &profile).await {
+        let data = match request_player_json(vid, &profile, visitor_data.as_deref()).await {
             Ok(v) => v,
             Err(e) => {
                 last_err = e;
@@ -568,6 +671,11 @@ pub async fn resolve_innertube_stream(video_id: &str) -> Result<InnerTubeStream,
             })
             .filter(|&d| d > 0.0);
 
+        if !probe_webview_stream_url(&audio_url).await {
+            last_err = format!("{}:stream-probe-rejected", profile.tag);
+            continue;
+        }
+
         return Ok(InnerTubeStream {
             audio_url,
             mime_type,
@@ -575,7 +683,7 @@ pub async fn resolve_innertube_stream(video_id: &str) -> Result<InnerTubeStream,
             matched_title,
             duration_secs,
             provider: format!("innertube:{}", profile.tag),
-            user_agent: profile.user_agent.to_string(),
+            user_agent: MOBILE_WEBVIEW_UA.to_string(),
         });
     }
 
@@ -733,10 +841,11 @@ pub async fn fetch_youtube_url_tracks(raw_url: &str) -> Result<Value, String> {
     }
 
     if let Some(vid) = extract_youtube_id(trimmed) {
+        let visitor_data = get_visitor_data().await;
         let profiles = player_client_profiles();
         let mut details: Option<Value> = None;
         for profile in &profiles {
-            if let Ok(resp) = request_player_json(&vid, profile).await {
+            if let Ok(resp) = request_player_json(&vid, profile, visitor_data.as_deref()).await {
                 if resp
                     .pointer("/playabilityStatus/status")
                     .and_then(|s| s.as_str())
@@ -1087,5 +1196,25 @@ mod tests {
         assert_eq!(tracks[0]["duration"], 204);
         assert_eq!(tracks[1]["id"], "yt:def87654321");
         assert_eq!(tracks[1]["duration"], 250);
+    }
+
+    #[test]
+    #[ignore]
+    fn live_resolve_innertube_visionos() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let stream = resolve_innertube_stream("4NRXx6U8ABQ")
+                .await
+                .expect("VISIONOS InnerTube should resolve Blinding Lights");
+            println!(
+                "LIVE_INNERTUBE provider={} ext={} mime={} dur={:?}",
+                stream.provider, stream.ext, stream.mime_type, stream.duration_secs
+            );
+            assert!(stream.audio_url.starts_with("https://"));
+            assert!(stream.provider.contains("visionos"));
+        });
     }
 }

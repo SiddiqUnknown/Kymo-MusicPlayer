@@ -69,6 +69,7 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
           break;
         case 'pause':
           setIsPlaying(false);
+          setStreamState((prev) => (prev.resolving ? { ...prev, resolving: false } : prev));
           break;
         case 'trackchange':
           setCurrentTrack(payload);
