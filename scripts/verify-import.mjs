@@ -6,12 +6,13 @@
 import assert from 'node:assert/strict';
 
 import { formatTime } from '../src/services/formatTime.js';
-import { detectSource, isYoutubeUrl, normalizeYoutubeUrl } from '../src/services/playlistParser.mjs';
+import { detectSource, isYoutubeUrl, normalizeSpotifyPlaylist, normalizeYoutubeUrl } from '../src/services/playlistParser.mjs';
 import { describeImportFailure, IMPORT_FAILURE_MESSAGES } from '../src/services/ipcBridge.js';
+import { findPlaylistBySourceUrl, refreshImportedPlaylist } from '../src/services/library.js';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { isPlaylistUrl, liveStateOf, normalizeVideoEntry } = require('../electron/playlistSources.js');
+const { isPlaylistUrl, liveStateOf, normalizeVideoEntry, normalizeWebApiTrack } = require('../electron/playlistSources.js');
 
 // A recording of a live broadcast is three hours long, and the time has to
 // read as a time.
@@ -130,5 +131,88 @@ assert.ok(
   describeImportFailure({ reason: 'x', message: 'y'.repeat(400) }).length < 220,
   'a long yt-dlp message is cut short'
 );
+
+// Spotify track objects wrapped under { track: { ... } } unwrap cleanly without array wrapping,
+// and Web API track durations arrive in ms and normalize to seconds.
+{
+  const nextData = {
+    props: {
+      pageProps: {
+        state: {
+          data: {
+            entity: {
+              name: 'Wrapped Test',
+              trackList: [
+                {
+                  track: {
+                    uri: 'spotify:track:w1',
+                    name: 'Unwrapped Song',
+                    artists: [{ name: 'Unwrapped Artist' }],
+                    duration: 185000
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  };
+  const wrapped = normalizeSpotifyPlaylist({
+    playlistId: 'pl1',
+    embedHtml: `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(nextData)}</script>`
+  });
+  assert.strictEqual(wrapped.tracks.length, 1);
+  assert.strictEqual(wrapped.tracks[0].title, 'Unwrapped Song');
+  assert.strictEqual(wrapped.tracks[0].duration, 185);
+
+  const webTrack = normalizeWebApiTrack({
+    id: 'w2',
+    name: 'API Song',
+    artists: [{ name: 'API Artist' }],
+    duration_ms: 245000,
+    album: { name: 'A', images: [{ url: 'https://img/big.jpg', width: 640 }] }
+  });
+  assert.strictEqual(webTrack.duration, 245, 'Spotify Web API duration_ms is normalized to seconds');
+}
+
+// Re-importing or syncing a Spotify playlist matches across ?si= tracking tokens
+// and replaces truncated tracks in-place without duplicating the playlist.
+{
+  const existing = [{
+    id: 'imported-1',
+    createdAt: 1000,
+    name: 'Cid sad',
+    source: 'Spotify',
+    sourceUrl: 'https://open.spotify.com/playlist/37i9dQZF1DX0XUsuxWHRQd?si=oldtoken',
+    tracksTruncated: true,
+    sourceTrackLimit: 100,
+    songs: [{ id: 't1', title: 'Old' }]
+  }];
+
+  const found = findPlaylistBySourceUrl(
+    existing,
+    'https://open.spotify.com/playlist/37i9dQZF1DX0XUsuxWHRQd?si=newtoken'
+  );
+  assert.strictEqual(found?.id, 'imported-1', 'matches Spotify playlist regardless of ?si query param');
+
+  const refreshed = refreshImportedPlaylist(existing, 'imported-1', {
+    name: 'Cid sad',
+    owner: 'Cid',
+    description: 'Full list',
+    source: 'Spotify',
+    via: 'spotify-web-player',
+    trackTotal: 150,
+    tracksTruncated: false,
+    sourceTrackLimit: null,
+    songs: [{ id: 't1', title: 'Song 1' }, { id: 't2', title: 'Song 2' }]
+  }, 'https://open.spotify.com/playlist/37i9dQZF1DX0XUsuxWHRQd');
+
+  assert.strictEqual(refreshed.playlists.length, 1);
+  assert.strictEqual(refreshed.playlist.id, 'imported-1');
+  assert.strictEqual(refreshed.playlist.createdAt, 1000);
+  assert.strictEqual(refreshed.playlist.tracksTruncated, false);
+  assert.strictEqual(refreshed.playlist.songs.length, 2);
+}
 
 console.log('Import checks passed.');

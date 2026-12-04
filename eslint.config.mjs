@@ -44,7 +44,7 @@ const UNUSED = ['warn', {
 
 export default [
   {
-    ignores: ['dist/**', 'node_modules/**', '*.config.js', '*.config.mjs']
+    ignores: ['dist/**', 'node_modules/**', 'src-tauri/**', '*.config.js', '*.config.mjs']
   },
 
   {

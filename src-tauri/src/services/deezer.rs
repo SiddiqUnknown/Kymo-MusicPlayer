@@ -1,9 +1,21 @@
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const DEEZER_BASE: &str = "https://api.deezer.com";
 const USER_AGENT: &str = "SiddTify/1.0 (desktop app)";
+static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
+
+fn get_http_client() -> &'static Client {
+    HTTP_CLIENT.get_or_init(|| {
+        Client::builder()
+            .timeout(Duration::from_secs(6))
+            .user_agent(USER_AGENT)
+            .build()
+            .expect("Failed to build reqwest client")
+    })
+}
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct DeezerArtist {
@@ -17,14 +29,7 @@ struct DeezerArtistList {
 }
 
 pub async fn find_related_artists(artist_name: &str) -> Vec<String> {
-    let client = match Client::builder()
-        .timeout(Duration::from_secs(6))
-        .user_agent(USER_AGENT)
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
+    let client = get_http_client();
 
     let search_url = format!("{}/search/artist?q={}", DEEZER_BASE, urlencoding::encode(artist_name));
     let artist_id = if let Ok(res) = client.get(&search_url).send().await {

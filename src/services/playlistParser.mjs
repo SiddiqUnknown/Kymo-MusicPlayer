@@ -170,7 +170,7 @@ function isTrackLike(value) {
 
 function unwrapTrack(entry) {
   if (!entry || typeof entry !== 'object') return null;
-  if (Array.isArray(entry.track) && entry.track) return unwrapTrack(entry.track);
+  if (entry.track && typeof entry.track === 'object' && !Array.isArray(entry.track)) return unwrapTrack(entry.track);
   return entry;
 }
 

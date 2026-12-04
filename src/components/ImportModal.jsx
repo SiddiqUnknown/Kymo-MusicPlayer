@@ -10,14 +10,18 @@ export default function ImportModal({
   progress,
   statusText,
   error,
-  toolStatus
+  toolStatus,
+  canConnectSpotify,
+  connectingSpotify,
+  onConnectSpotify,
+  onDisconnectSpotify
 }) {
   return (
     <div className="modal-overlay" onClick={() => !importing && onClose()}>
       <div
-        className="glass-strong animate-fadeIn"
+        className="glass-strong animate-fadeIn import-modal-card"
         onClick={(e) => e.stopPropagation()}
-        style={{ width: '450px', padding: '32px', display: 'flex', flexDirection: 'column', gap: '24px', boxShadow: '0 24px 60px rgba(0,0,0,0.8)' }}
+        style={{ width: 'min(450px, 100%)', padding: '32px', display: 'flex', flexDirection: 'column', gap: '24px', boxShadow: '0 24px 60px rgba(0,0,0,0.8)' }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -32,27 +36,54 @@ export default function ImportModal({
         </div>
 
         <p style={{ color: 'var(--text-muted)', fontSize: '14px', lineHeight: '1.5', margin: 0 }}>
-          Paste a public <strong>track</strong> link from Spotify to play that song straight away. A <strong>playlist</strong> link
-          imports the whole tracklist from Spotify, YouTube, SoundCloud, or Bandcamp. A single <strong>video</strong> link - a
-          YouTube <code>/live/</code> link or a recording of a broadcast - imports as a playlist of one track. Spotify playlists are
-          read from the Web API (your own token), yt-dlp, or the public embed page. Other sources require yt-dlp.
+          Paste a <strong>track</strong> link from Spotify to play that song straight away. A <strong>playlist</strong> link
+          imports the full tracklist from Spotify, YouTube, SoundCloud, or Bandcamp — or re-syncs an existing playlist in your
+          library. Connect your Spotify account below if you also want to import private playlists.
         </p>
 
         {toolStatus?.loaded && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', color: 'var(--text-muted)' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px', color: 'var(--text-muted)', padding: '10px 12px', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span>
+                Spotify:{' '}
+                <strong style={{ color: '#1db954' }}>
+                  {toolStatus.spotifyConnected
+                    ? 'Account connected (public & private)'
+                    : toolStatus.spotifyTokenConfigured
+                      ? 'Web API token configured'
+                      : 'Full playlist import ready (public)'}
+                </strong>
+              </span>
+              {canConnectSpotify && (
+                toolStatus.spotifyConnected ? (
+                  <button
+                    type="button"
+                    className="btn-glass"
+                    onClick={onDisconnectSpotify}
+                    disabled={importing || connectingSpotify}
+                    style={{ padding: '4px 10px', fontSize: '11px' }}
+                  >
+                    Disconnect
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-glass"
+                    onClick={onConnectSpotify}
+                    disabled={importing || connectingSpotify}
+                    style={{ padding: '4px 10px', fontSize: '11px' }}
+                  >
+                    {connectingSpotify ? 'Connecting...' : 'Connect Spotify'}
+                  </button>
+                )
+              )}
+            </div>
             <span>
-              yt-dlp:{' '}
+              yt-dlp (YouTube/SoundCloud/Bandcamp):{' '}
               <strong style={{ color: toolStatus.ytDlpInstalled ? '#1db954' : '#eab308' }}>
                 {toolStatus.ytDlpInstalled ? toolStatus.ytDlpLabel : 'not detected'}
               </strong>
             </span>
-            <span>
-              SPOTIFY_ACCESS_TOKEN:{' '}
-              <strong style={{ color: toolStatus.spotifyTokenConfigured ? '#1db954' : '#eab308' }}>
-                {toolStatus.spotifyTokenConfigured ? 'configured' : 'not set'}
-              </strong>
-            </span>
-            <span>yt-dlp has no Spotify extractor, so complete Spotify imports need the Web API token.</span>
           </div>
         )}
 

@@ -17,7 +17,8 @@ export const resolveFullAudio = async (track) => {
       sourcePageUrl: track?.sourcePageUrl,
       // A retry asks for a different URL on purpose, so the cached result for
       // this track must not satisfy it.
-      force: track?.force === true
+      force: track?.force === true,
+      background: track?.background === true
     });
 
     if (!result?.success) {
@@ -95,6 +96,23 @@ export const getToolStatus = async () => {
   }
 };
 
+function openUrlInBrowser(raw) {
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { ok: false, reason: 'unsupported-protocol' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, reason: 'unsupported-protocol' };
+  }
+  if (typeof window === 'undefined' || typeof window.open !== 'function') {
+    return { ok: false, reason: 'bridge-unavailable' };
+  }
+  window.open(raw, '_blank', 'noopener,noreferrer');
+  return { ok: true };
+}
+
 /**
  * Hands a web URL to the operating system's browser. The main process enforces
  * an http/https allowlist, so this never trusts the caller to filter schemes.
@@ -105,11 +123,15 @@ export const openExternalUrl = async (url) => {
 
   const request = window.siddtifyApi?.shell?.openExternal;
   if (typeof request !== 'function') {
-    return { ok: false, reason: 'bridge-unavailable' };
+    return openUrlInBrowser(raw);
   }
 
   try {
-    return await request(raw);
+    const res = await request(raw);
+    if (res?.ok === false && res?.reason === 'mobile-browser-fallback') {
+      return openUrlInBrowser(raw);
+    }
+    return res;
   } catch (error) {
     return { ok: false, reason: 'open-threw', message: error?.message };
   }
@@ -216,6 +238,7 @@ export const IMPORT_FAILURE_MESSAGES = {
   'live-in-progress': 'That stream is still live. Import it once the broadcast has ended.',
   'spotify-token-missing': 'Spotify Web API token not configured. See README for SPOTIFY_ACCESS_TOKEN.',
   'spotify-token-invalid': 'Your Spotify token is invalid or expired.',
+  'spotify-playlist-private-or-unavailable': 'Spotify cannot access that playlist. If it is private, connect your Spotify account first.',
   'spotify-api-error': 'Spotify Web API request failed.',
   'unsupported-source': 'Paste a playlist link from Spotify, YouTube, SoundCloud, or Bandcamp.',
   timeout: 'The server took too long to respond. Try again.',
@@ -267,9 +290,14 @@ export const fetchSpotifyTrack = async (url) => {
 const OFFLINE_AUDIO_SCHEME = 'siddtify-offline';
 
 /** The URL <audio> uses for a downloaded track. */
-export const offlineAudioUrl = (trackId) => (
-  trackId ? `${OFFLINE_AUDIO_SCHEME}://track/${encodeURIComponent(String(trackId))}` : null
-);
+export const offlineAudioUrl = (trackId) => {
+  if (!trackId) return null;
+  const isTauri = Boolean(typeof window !== 'undefined' && (window.__TAURI_INTERNALS__ || window.__TAURI__));
+  if (isTauri) {
+    return `http://${OFFLINE_AUDIO_SCHEME}.localhost/track/${encodeURIComponent(String(trackId))}`;
+  }
+  return `${OFFLINE_AUDIO_SCHEME}://track/${encodeURIComponent(String(trackId))}`;
+};
 
 export const OFFLINE_FAILURE_MESSAGES = {
   'yt-dlp-not-installed': 'Downloads need yt-dlp. Install it, then restart SiddTify.',
@@ -312,7 +340,16 @@ export const loadOfflineLibrary = async () => {
   try {
     const result = await request();
     if (!result?.success) return { success: false, reason: result?.reason || 'offline-load-threw', tracks: [] };
-    return { success: true, tracks: Array.isArray(result.tracks) ? result.tracks : [] };
+    const tracks = Array.isArray(result.tracks) ? result.tracks : [];
+    return {
+      success: true,
+      tracks: tracks.map(t => ({
+        ...t,
+        audioUrl: t.audioUrl || offlineAudioUrl(t.id),
+        fullLength: true,
+        offline: true
+      }))
+    };
   } catch (error) {
     const described = describeBridgeError(error);
     return {
@@ -403,6 +440,37 @@ export const fetchRecommendations = async (seeds, exclude = {}) => {
     return { success: true, results, seeds: result.data?.seeds || [] };
   } catch (error) {
     return { success: false, reason: 'recommendation-threw', message: error?.message };
+  }
+};
+
+export const getSpotifyAuthStatus = async () => {
+  const request = window.siddtifyApi?.spotify?.authStatus;
+  if (typeof request !== 'function') return { connected: false, supported: false };
+  try {
+    const res = await request();
+    return { connected: Boolean(res?.connected), supported: true };
+  } catch {
+    return { connected: false, supported: true };
+  }
+};
+
+export const connectSpotifyAccount = async () => {
+  const request = window.siddtifyApi?.spotify?.connect;
+  if (typeof request !== 'function') return { success: false, connected: false, reason: 'bridge-unavailable' };
+  try {
+    return await request();
+  } catch (error) {
+    return { success: false, connected: false, reason: 'connect-threw', message: error?.message };
+  }
+};
+
+export const disconnectSpotifyAccount = async () => {
+  const request = window.siddtifyApi?.spotify?.disconnect;
+  if (typeof request !== 'function') return { success: false, connected: false, reason: 'bridge-unavailable' };
+  try {
+    return await request();
+  } catch (error) {
+    return { success: false, connected: false, reason: 'disconnect-threw', message: error?.message };
   }
 };
 

@@ -1,17 +1,43 @@
-use crate::services::ytdlp::resolve_ytdlp;
+use crate::commands::spotify::is_spotify_connected;
+use crate::services::ytdlp::{resolve_ytdlp, run_ytdlp};
 use serde_json::Value;
+use std::time::Duration;
+#[cfg(not(target_os = "android"))]
 use tokio::process::Command;
 
 #[tauri::command]
-pub fn tools_status() -> Result<Value, String> {
-    let ytdlp_installed = resolve_ytdlp().is_some();
+pub async fn tools_status() -> Result<Value, String> {
+    let resolved = resolve_ytdlp();
+    let ytdlp_installed = resolved.is_some();
+    let ytdlp_label = if ytdlp_installed {
+        match tokio::time::timeout(Duration::from_secs(4), run_ytdlp(&["--version"])).await {
+            Ok(Ok(version)) => {
+                let v = version.trim();
+                if v.is_empty() {
+                    Some("yt-dlp".to_string())
+                } else {
+                    Some(format!("yt-dlp {}", v))
+                }
+            }
+            _ => Some("yt-dlp".to_string()),
+        }
+    } else {
+        None
+    };
+
+    let spotify_token_configured = std::env::var("SPOTIFY_ACCESS_TOKEN")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
 
     Ok(serde_json::json!({
         "success": true,
         "data": {
-            "ytdlp": {
-                "installed": ytdlp_installed
-            }
+            "ytDlp": {
+                "installed": ytdlp_installed,
+                "label": ytdlp_label
+            },
+            "spotifyTokenConfigured": spotify_token_configured,
+            "spotifyConnected": is_spotify_connected()
         }
     }))
 }
@@ -23,22 +49,30 @@ pub fn shell_open_external(url: String) -> Result<Value, String> {
         return Ok(serde_json::json!({ "ok": false, "reason": "unsupported-protocol" }));
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(target_os = "android")]
     {
-        let _ = Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
-            .spawn();
+        return Ok(serde_json::json!({ "ok": false, "reason": "mobile-browser-fallback" }));
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "android"))]
     {
-        let _ = Command::new("open").arg(trimmed).spawn();
-    }
+        #[cfg(target_os = "windows")]
+        {
+            let _ = Command::new("cmd")
+                .args(["/C", "start", "", trimmed])
+                .spawn();
+        }
 
-    #[cfg(target_os = "linux")]
-    {
-        let _ = Command::new("xdg-open").arg(trimmed).spawn();
-    }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = Command::new("open").arg(trimmed).spawn();
+        }
 
-    Ok(serde_json::json!({ "ok": true }))
+        #[cfg(target_os = "linux")]
+        {
+            let _ = Command::new("xdg-open").arg(trimmed).spawn();
+        }
+
+        Ok(serde_json::json!({ "ok": true }))
+    }
 }

@@ -2,6 +2,17 @@ import React, { memo, useCallback } from 'react';
 import { Check, Heart, MoreHorizontal } from 'lucide-react';
 import { formatTime } from '../services/formatTime';
 
+let lastPointerMoveAt = 0;
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'mousemove',
+    () => {
+      lastPointerMoveAt = performance.now();
+    },
+    { passive: true }
+  );
+}
+
 // Rows are memoized on purpose: a playlist can hold hundreds of tracks, and the
 // only state that changes during playback lives outside this subtree. Every
 // prop must stay referentially stable for the memo to hold.
@@ -10,7 +21,7 @@ import { formatTime } from '../services/formatTime';
 function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, onMenu, onSelect, onHint }) {
   // A track without a direct URL is still playable when the resolver is
   // expected to produce one - that is every search result and yt-dlp import.
-  const canPlay = Boolean(track.audioUrl) || track.requiresFullAudio === true;
+  const canPlay = Boolean(track.audioUrl) || track.requiresFullAudio === true || Boolean(isOffline);
 
   const handleClick = useCallback(() => {
     if (!canPlay) {
@@ -37,6 +48,7 @@ function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, on
   // this, so sweeping the cursor down a list does not spawn anything per row.
   const handleEnter = useCallback(() => {
     if (!canPlay) return;
+    if (typeof performance !== 'undefined' && performance.now() - lastPointerMoveAt > 150) return;
     onHint(track);
   }, [canPlay, onHint, track]);
 
@@ -59,6 +71,11 @@ function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, on
       )}
       <div className="song-meta">
         <h4 className="song-title">
+          {isActive && (
+            <span className="song-eq" aria-hidden="true">
+              <span /><span /><span />
+            </span>
+          )}
           {track.title}
           {/* A copy on disk, so this row plays with no connection. Labelled for
               screen readers rather than left as a bare tick. */}

@@ -19,19 +19,19 @@ export default function AddToPlaylistMenu({ anchor, track, playlists, onAddToLik
   const ref = useRef(null);
 
   useEffect(() => {
-    const onMouseDown = (event) => {
+    const onPointerDown = (event) => {
       // The add button owns its own open/close toggle, which runs on click.
       // Closing here first would make that toggle re-open it immediately.
-      if (event.target.closest?.('.song-add')) return;
+      if (event.target.closest?.('.song-add, .song-menu-backdrop')) return;
       if (!ref.current?.contains(event.target)) onClose();
     };
     const onKeyDown = (event) => {
       if (event.key === 'Escape') onClose();
     };
-    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [onClose]);
@@ -40,8 +40,7 @@ export default function AddToPlaylistMenu({ anchor, track, playlists, onAddToLik
   useLayoutEffect(() => {
     if (!anchor || !ref.current) return;
     const height = ref.current.getBoundingClientRect().height;
-    if (anchor.bottom + height + GAP <= window.innerHeight) return;
-    setFlipped(true);
+    setFlipped(anchor.bottom + height + GAP > window.innerHeight);
   }, [anchor, level]);
 
   const choose = useCallback((run) => {
@@ -97,5 +96,18 @@ export default function AddToPlaylistMenu({ anchor, track, playlists, onAddToLik
     </div>
   );
 
-  return createPortal(content, document.body);
+  return createPortal(
+    <>
+      <div
+        className="song-menu-backdrop"
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+        aria-hidden="true"
+      />
+      {content}
+    </>,
+    document.body
+  );
 }

@@ -22,7 +22,74 @@ const USER_AGENT = 'SiddTify/1.0 (local Electron music player)';
 // does a difference in length between the playing audio and the recording the
 // lyrics were timed against mean the two have to be stretched to line up: a
 // music video with an intro is longer too, but at the same tempo.
-const SPEED_VARIANT = /slowed|sped[\s-]?up|speed[\s-]?up|nightcore/i;
+const SPEED_VARIANT = /slowed|sped[\s-]?up|speed[\s-]?up|nightcore|daycore/i;
+
+const BRACKETED_QUALIFIERS = /\([^()]*\)|\[[^\][]*\]|\{[^{}]*\}/g;
+const TRAILING_FEAT_CLAUSE = /\b(?:ft\.?|feat\.?|featuring|prod\.?(?:\s+by)?)\s+[^-|/:~]+$/i;
+const VARIANT_PHRASES = /\b(?:(?:super|ultra|extreme|very|mega)\s+slowed|slowed(?:\s+down|\s+to\s+perfection|\s+and\s+reverb|\s*[+&]\s*reverb|\s+reverb|\s+version|\s+edit|\s+remix|\s+mix)?|sped[\s-]*up(?:\s+and\s+reverb|\s*[+&]\s*reverb|\s+reverb|\s+version|\s+edit|\s+remix|\s+mix)?|speed[\s-]*up(?:\s+version|\s+edit|\s+remix|\s+mix)?|nightcore|daycore|pitched(?:\s+down|\s+up)?|(?:with\s+)?reverb(?:ed)?|bass\s+boost(?:ed)?|full\s+bass|8d(?:\s+audio)?|3d\s+audio|spatial\s+audio|tiktok(?:\s+version|\s+remix|\s+edit|\s+mix|\s+viral|\s+audio|\s+trend|\s+slowed)?|(?:chill|sad|aesthetic|late\s+night|night\s+drive|vibes?|lofi|lo[\s-]fi|phonk|club|extended|original|radio|vip|dj|acoustic|live|studio|clean|explicit)\s+(?:mix|remix|edit|version|playlist)|remix|mix|mashup|bootleg|edit|version|ver|vip|ost|soundtrack|official\s+(?:music\s+)?video|official\s+audio|official\s+lyric(?:s)?(?:\s+video)?|lyric(?:s)?(?:\s+video)?|lirik(?:\s+lagu)?|terjemahan(?:\s+indonesia)?|sub\s+indo(?:nesia)?|eng(?:lish)?\s+sub(?:s)?|audio|visualizer|mv|hd|hq|4k|8k|full\s+album|full\s+song)\b/gi;
+const ARTIST_CHANNEL_NOISE = /(?:\s*-\s*)?\b(?:topic|vevo|official(?:\s+channel|\s+music|\s+artist|\s+youtube)?|music\s+channel|youtube\s+channel)\b/gi;
+
+function stripBrackets(value) {
+  let cleaned = String(value || '');
+  let previous;
+  do {
+    previous = cleaned;
+    cleaned = cleaned.replace(BRACKETED_QUALIFIERS, ' ');
+  } while (cleaned !== previous);
+  return cleaned;
+}
+
+/**
+ * Strips both bracketed qualifiers and unbracketed YouTube slowed/reverb/mix/lyric
+ * modifiers so canonical LRCLIB entries can be found and matched.
+ */
+function stripVariantTags(title) {
+  const raw = String(title || '');
+  let cleaned = stripBrackets(raw);
+  cleaned = cleaned.replace(TRAILING_FEAT_CLAUSE, ' ');
+  cleaned = cleaned.replace(VARIANT_PHRASES, ' ');
+  cleaned = cleaned
+    .replace(/[^\p{L}\p{N}\s''&-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s\-&']+|[-\s&']+$/g, '')
+    .trim();
+  return cleaned || sanitizeTitleForSearch(raw);
+}
+
+function cleanLyricsArtist(artist) {
+  const raw = String(artist || '');
+  const withoutBrackets = stripBrackets(raw)
+    .replace(/\b([a-z0-9]{2,})vevo\b/gi, '$1')
+    .replace(ARTIST_CHANNEL_NOISE, ' ');
+  return sanitizeTitleForSearch(withoutBrackets) || cleanArtist(raw);
+}
+
+/**
+ * Splits a YouTube-style "Artist - Song Title (Slowed + Reverb)" string into
+ * { artist, title } after stripping variant tags from each segment.
+ */
+function splitArtistTitle(rawTitle) {
+  const unbracketed = stripBrackets(rawTitle);
+  if (!/\s+(?:[-–—|:~]|\/\/)\s+/.test(unbracketed)) return null;
+  const parts = unbracketed
+    .split(/\s+(?:[-–—|:~]|\/\/)\s+/)
+    .map((segment) => stripVariantTags(segment))
+    .filter((segment) => Boolean(segment));
+  if (parts.length < 2) return null;
+  return {
+    artist: parts[0],
+    title: parts.slice(1).join(' ')
+  };
+}
+
+function splitMashupTitles(title) {
+  const clean = stripVariantTags(title);
+  if (!/\s+(?:x|×|vs\.?)\s+/i.test(clean)) return [];
+  return clean
+    .split(/\s+(?:x|×|vs\.?)\s+/i)
+    .map((part) => stripVariantTags(part))
+    .filter((part) => part.length >= 2);
+}
 
 /**
  * Whether a name is a slowed or sped-up version.
@@ -48,14 +115,31 @@ function isSpeedVariant(...names) {
  * LRCLIB only has the canonical song, and the other way round.
  */
 function resultSpeedVariant(track, candidate) {
-  return isSpeedVariant(
-    candidate?.trackName,
-    candidate?.name,
-    candidate?.artistName,
+  const trackIsVariant = isSpeedVariant(
     track?.title,
     track?.artist,
     track?.matchedTitle
   );
+  const candidateIsVariant = isSpeedVariant(
+    candidate?.trackName,
+    candidate?.name,
+    candidate?.artistName
+  );
+  // Only time-stretch when one side is a speed variant and the other is the
+  // canonical recording. When both sides carry the speed tag, the LRC sheet is
+  // already timed to the slowed/sped-up vocal tempo.
+  return Boolean(trackIsVariant) !== Boolean(candidateIsVariant);
+}
+
+function extractSpeedKeyword(...names) {
+  for (const name of names) {
+    const text = String(name || '');
+    if (/slowed/i.test(text)) return 'slowed';
+    if (/sped[\s-]?up|speed[\s-]?up/i.test(text)) return 'sped up';
+    if (/nightcore/i.test(text)) return 'nightcore';
+    if (/daycore/i.test(text)) return 'daycore';
+  }
+  return null;
 }
 
 
@@ -244,6 +328,16 @@ function titleMatchScore(entry, wantedTitle) {
       const score = plainTitleScore(title.slice(prefix.length).trim(), wantedTitle);
       if (score === 2) return 2;
     }
+
+    const split = splitArtistTitle(wantedTitle);
+    if (split) {
+      if (artistMatches(artist, split.artist) && plainTitleScore(title, split.title) === 2) {
+        return 2;
+      }
+      if (artistMatches(artist, split.title) && plainTitleScore(title, split.artist) === 2) {
+        return 2;
+      }
+    }
   }
 
   return plainTitleScore(title, wantedTitle);
@@ -252,9 +346,13 @@ function titleMatchScore(entry, wantedTitle) {
 function plainTitleScore(candidateTitle, wantedTitle) {
   const left = sanitizeTitleForSearch(candidateTitle).toLowerCase();
   const right = sanitizeTitleForSearch(wantedTitle).toLowerCase();
+  const leftCore = stripVariantTags(candidateTitle).toLowerCase();
+  const rightCore = stripVariantTags(wantedTitle).toLowerCase();
   if (!left || !right) return 0;
-  if (left === right) return 2;
-  return left.includes(right) || right.includes(left) ? 1 : 0;
+  if (left === right || left === rightCore || (leftCore && rightCore && leftCore === rightCore)) return 2;
+  if (left.includes(right) || right.includes(left)) return 1;
+  if (leftCore && rightCore && (leftCore.includes(rightCore) || rightCore.includes(leftCore))) return 1;
+  return 0;
 }
 
 // The name of an act, reduced to what can be compared: letters and digits
@@ -303,14 +401,22 @@ function artistMatches(entryArtist, wantedArtist) {
  * The tags are read directly: this runs over every candidate, and the sheet is
  * parsed in full only for the one that is picked.
  */
-function lrcSpanSeconds(synced) {
+function lrcTagStats(synced) {
   const tags = /\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]/g;
   let span = 0;
+  let count = 0;
   for (const match of String(synced || '').matchAll(tags)) {
     const time = Number(match[1]) * 60 + Number(match[2].replace(':', '.'));
-    if (Number.isFinite(time) && time > span) span = time;
+    if (Number.isFinite(time)) {
+      count += 1;
+      if (time > span) span = time;
+    }
   }
-  return span;
+  return { span, count };
+}
+
+function lrcSpanSeconds(synced) {
+  return lrcTagStats(synced).span;
 }
 
 /**
@@ -318,18 +424,19 @@ function lrcSpanSeconds(synced) {
  *
  * A sheet whose words run past the end of the recording it claims to be
  * belongs to an entry with broken metadata: its length is not a fact, and
- * trusting it picks the wrong master. There are such entries on LRCLIB - one
- * claims 108 seconds for a recording whose lyrics run past 200 - and picking
- * one of them leaves the lyrics stretched to twice their speed.
- *
- * A sheet of a few seconds is not a song either.
+ * trusting it picks the wrong master. Conversely, a real multi-line sheet
+ * whose last timestamp stops before the halfway point of a long declared
+ * duration is either truncated or stamped with a bogus inflated duration.
  */
 function isConsistentEntry(entry, wantedDuration) {
   const declared = Number(entry?.duration) || 0;
   if (declared <= 0) return true;
   // A stub is only a stub if the track being played is not a stub too.
   if (declared < MIN_SONG_SECONDS && !(wantedDuration > 0 && wantedDuration < MIN_SONG_SECONDS)) return false;
-  return declared >= lrcSpanSeconds(entry.syncedLyrics) - 0.5;
+  const { span, count } = lrcTagStats(entry.syncedLyrics);
+  if (declared < span - 0.5) return false;
+  if (count >= 5 && declared >= 100 && span > 0 && span < declared * 0.55) return false;
+  return true;
 }
 
 /**
@@ -351,7 +458,25 @@ function pickCandidate(results, wanted) {
   // titles are compared, so "Astray (Slowed)" and "Astray" read the same and
   // the entry of a band that has nothing to do with it passes for the wanted
   // one. The artist is what tells the two apart.
-  const onArtist = (entry) => artistMatches(entry?.artistName, wanted.artist);
+  const embeddedSplit = splitArtistTitle(wanted.identityTitle || wanted.title);
+  const onArtist = (entry) => {
+    if (artistMatches(entry?.artistName, wanted.artist)) return true;
+    if (embeddedSplit) {
+      if (
+        artistMatches(entry?.artistName, embeddedSplit.artist)
+        && plainTitleScore(entry?.trackName, embeddedSplit.title) === 2
+      ) {
+        return true;
+      }
+      if (
+        artistMatches(entry?.artistName, embeddedSplit.title)
+        && plainTitleScore(entry?.trackName, embeddedSplit.artist) === 2
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
   const sameVersion = (entry) => {
     // "Artist - Title" is the title behind an artist prefix, and the entry is
     // named after the upload it was synced against.
@@ -403,7 +528,7 @@ function pickCandidate(results, wanted) {
       candidates = usable.filter((entry) => {
         const length = Number(entry.duration) || 0;
         return length > 0
-          && length >= wanted.duration * 0.5
+          && length >= wanted.duration * 0.4
           && length <= wanted.duration * 1.5;
       });
     } else {
@@ -422,8 +547,14 @@ function pickCandidate(results, wanted) {
   const consistent = usable.filter((entry) => isConsistentEntry(entry, wanted.duration));
   if (consistent.length > 0) usable = consistent;
 
+  const wantedIsSpeed = isSpeedVariant(wanted.identityTitle, wanted.title);
+  const entryIsSpeed = (entry) => isSpeedVariant(entry?.trackName, entry?.name, entry?.artistName);
+
   const nearDuration = wanted.duration > 0
-    ? usable.filter((entry) => Math.abs((Number(entry.duration) || 0) - wanted.duration) <= DURATION_TOLERANCE_SECONDS)
+    ? usable.filter((entry) => {
+        if (wantedIsSpeed && !entryIsSpeed(entry)) return false;
+        return Math.abs((Number(entry.duration) || 0) - wanted.duration) <= DURATION_TOLERANCE_SECONDS;
+      })
     : [];
 
   const pool = nearDuration.length > 0 ? nearDuration : usable;
@@ -431,13 +562,27 @@ function pickCandidate(results, wanted) {
   return pool.sort((a, b) => {
     const synced = Number(Boolean(b.syncedLyrics)) - Number(Boolean(a.syncedLyrics));
     if (synced !== 0) return synced;
+    const artistMatch = Number(onArtist(b)) - Number(onArtist(a));
+    if (artistMatch !== 0) return artistMatch;
     const titled = titleMatchScore(b, wanted.title) - titleMatchScore(a, wanted.title);
     if (titled !== 0) return titled;
-    // With no length to compare against, the order the search came back in is
-    // the only thing left to go on. Comparing the lengths against zero instead
-    // would make the shortest entry win, and the shortest entries are the
-    // broken ones.
     if (!wanted.duration) return 0;
+
+    // When a slowed/sped-up track falls back to canonical (non-variant) LRCLIB
+    // sheets, sorting by closeness to the slowed duration picks corrupted
+    // outlier uploads whose metadata duration was inflated (e.g. 243s instead
+    // of 218s on a 211s LRC sheet). Prefer the canonical sheet whose declared
+    // duration sits tightest above its actual LRC timestamp span.
+    if (wantedIsSpeed && !entryIsSpeed(a) && !entryIsSpeed(b)) {
+      const aSpan = lrcSpanSeconds(a.syncedLyrics);
+      const bSpan = lrcSpanSeconds(b.syncedLyrics);
+      if (aSpan > 0 && bSpan > 0 && Math.abs(aSpan - bSpan) <= 3) {
+        const aGap = Math.max(0, (Number(a.duration) || 0) - aSpan);
+        const bGap = Math.max(0, (Number(b.duration) || 0) - bSpan);
+        if (Math.abs(aGap - bGap) > 1) return aGap - bGap;
+      }
+    }
+
     return Math.abs((Number(a.duration) || 0) - wanted.duration) - Math.abs((Number(b.duration) || 0) - wanted.duration);
   })[0];
 }
@@ -458,12 +603,7 @@ function toResult(candidate, source, track) {
 
   const lines = parseLrc(candidate.syncedLyrics);
   if (lines.length > 0) {
-    // Detect leading silence/gap in the video: if the first lyric line starts
-    // significantly after 0, the video likely has an intro/silence. Suggest an
-    // offset so the view can delay the lyrics to match the vocal.
-    const firstLineTime = lines[0].time;
-    const autoOffset = firstLineTime > 3 ? firstLineTime : 0;
-    return { status: 'synced', source, lines, plain: null, instrumental: false, lrclibDuration, speedVariant, autoOffset };
+    return { status: 'synced', source, lines, plain: null, instrumental: false, lrclibDuration, speedVariant };
   }
 
   const plain = String(candidate.plainLyrics || '').trim();
@@ -493,21 +633,38 @@ async function searchOnce(query) {
  */
 async function lookup({ rawTitle, artist, cleanTitleValue, cleanArtistValue, duration, track }) {
   const allResults = [];
+  const queried = new Set();
+  const coreTitleValue = stripVariantTags(rawTitle);
+  const split = splitArtistTitle(rawTitle) || (track?.matchedTitle ? splitArtistTitle(track.matchedTitle) : null);
+
+  const runSearch = async (query) => {
+    const q = String(query || '').trim();
+    if (!q || queried.has(q.toLowerCase())) return [];
+    queried.add(q.toLowerCase());
+    const hits = await searchOnce(q);
+    allResults.push(...hits);
+    return hits;
+  };
 
   // Step 1 - the tagged title, exactly as the file is named.
-  const tagged = await searchOnce(`${rawTitle} ${artist}`.trim());
-  allResults.push(...tagged);
-  const taggedSync = pickCandidate(tagged, { duration, title: rawTitle, identityTitle: rawTitle, artist, syncedOnly: true });
+  // When rawTitle already embeds "Artist - Title" and track.artist is a third-party
+  // YouTube uploader channel, don't append the uploader name to the FTS query.
+  const uploaderDiffersFromEmbedded = Boolean(
+    split && cleanArtistValue && !artistMatches(split.artist, cleanArtistValue)
+  );
+  const taggedQuery = uploaderDiffersFromEmbedded
+    ? rawTitle
+    : `${rawTitle} ${cleanArtistValue || artist}`.trim();
+  const tagged = await runSearch(taggedQuery);
+  const taggedSync = pickCandidate(tagged, { duration, title: rawTitle, identityTitle: rawTitle, artist: cleanArtistValue || artist, syncedOnly: true });
   if (taggedSync) {
-    const matchedTaggedVersion = rawTitle !== cleanTitleValue
-      && String(taggedSync.trackName || '').trim() !== cleanTitleValue;
+    const matchedTaggedVersion = rawTitle !== coreTitleValue
+      && String(taggedSync.trackName || '').trim() !== coreTitleValue;
     return { ...toResult(taggedSync, 'lrclib', track), match: matchedTaggedVersion ? 'remix' : 'standard' };
   }
 
   // Step 1b - if the exact upload is instrumental, respect that and don't
-  // fall back to other versions of the song. An instrumental version of a
-  // song is not the same as the lyrical version, and showing lyrics for it
-  // would be wrong.
+  // fall back to other versions of the song.
   const identityKey = versionTitleKey(rawTitle);
   const taggedInstrumental = tagged.find(entry =>
     entry.instrumental &&
@@ -517,23 +674,72 @@ async function lookup({ rawTitle, artist, cleanTitleValue, cleanArtistValue, dur
     return { ...toResult(taggedInstrumental, 'lrclib', track), match: 'remix' };
   }
 
-  // Step 2 - the canonical song, for when the version has no timed lyrics.
-  const standard = await searchOnce(`${cleanArtistValue} ${cleanTitleValue}`.trim());
-  allResults.push(...standard);
-  const standardSync = pickCandidate(standard, { duration, title: cleanTitleValue, identityTitle: rawTitle, artist: cleanArtistValue, syncedOnly: true });
+  // Step 1c - if the track is a slowed/sped-up variant, search "<songTitle> slowed"
+  // so pre-timed slowed sheets on LRCLIB (often indexed without the original artist
+  // or without "+ reverb" / "(TikTok Version)") are found before canonical fallback.
+  const speedKeyword = extractSpeedKeyword(rawTitle, track?.matchedTitle);
+  if (speedKeyword) {
+    const targetTitle = split ? split.title : coreTitleValue;
+    const variantHits = await runSearch(`${targetTitle} ${speedKeyword}`);
+    const speedPool = variantHits.filter((entry) =>
+      entry
+      && !entry.instrumental
+      && entry.syncedLyrics
+      && isSpeedVariant(entry.trackName, entry.name, entry.artistName)
+      && isConsistentEntry(entry, duration)
+      && plainTitleScore(entry.trackName, targetTitle) === 2
+      && (duration === 0 || Math.abs((Number(entry.duration) || 0) - duration) <= DURATION_TOLERANCE_SECONDS)
+    );
+    if (speedPool.length > 0) {
+      const bestSpeed = speedPool.sort(
+        (a, b) => Math.abs((Number(a.duration) || 0) - duration) - Math.abs((Number(b.duration) || 0) - duration)
+      )[0];
+      return { ...toResult(bestSpeed, 'lrclib-search', track), match: 'remix' };
+    }
+  }
+
+  // Step 2 - embedded "Artist - Title" from YouTube title, if present.
+  if (split) {
+    const splitHits = await runSearch(`${split.artist} ${split.title}`);
+    const splitSync = pickCandidate(splitHits, {
+      duration,
+      title: split.title,
+      identityTitle: rawTitle,
+      artist: split.artist,
+      syncedOnly: true
+    });
+    if (splitSync) return { ...toResult(splitSync, 'lrclib-search', track), match: 'standard' };
+  }
+
+  // Step 2b - the canonical song with cleaned artist + variant-stripped core title.
+  const standard = await runSearch(`${cleanArtistValue} ${coreTitleValue}`);
+  const standardSync = pickCandidate(standard, { duration, title: coreTitleValue, identityTitle: rawTitle, artist: cleanArtistValue, syncedOnly: true });
   if (standardSync) return { ...toResult(standardSync, 'lrclib-search', track), match: 'standard' };
 
-  // Step 3 - title only, no artist (artist name might be wrong or formatted differently).
-  const titleOnly = await searchOnce(cleanTitleValue);
-  allResults.push(...titleOnly);
-  const titleOnlySync = pickCandidate(titleOnly, { duration, title: cleanTitleValue, identityTitle: rawTitle, artist: cleanArtistValue, syncedOnly: true });
+  // Step 3 - core title only (and extracted title from "Artist - Title" if present).
+  if (split) {
+    const extractedOnly = await runSearch(split.title);
+    const extractedSync = pickCandidate(extractedOnly, {
+      duration,
+      title: split.title,
+      identityTitle: rawTitle,
+      artist: split.artist,
+      syncedOnly: true
+    });
+    if (extractedSync) return { ...toResult(extractedSync, 'lrclib-search', track), match: 'title-only' };
+  }
+
+  const titleOnly = await runSearch(coreTitleValue);
+  const titleOnlySync = pickCandidate(titleOnly, { duration, title: coreTitleValue, identityTitle: rawTitle, artist: cleanArtistValue, syncedOnly: true });
   if (titleOnlySync) return { ...toResult(titleOnlySync, 'lrclib-search', track), match: 'title-only' };
 
-  // Step 4 - relaxed duration match (double the tolerance).
-  //
-  // The same rule as the steps above: the act has to be the one that was
-  // asked for, or the title the very one, or a length that fits. A search
-  // that was too narrow is not a reason to take another act's song.
+  if (cleanTitleValue !== coreTitleValue) {
+    const legacyTitleOnly = await runSearch(cleanTitleValue);
+    const legacySync = pickCandidate(legacyTitleOnly, { duration, title: coreTitleValue, identityTitle: rawTitle, artist: cleanArtistValue, syncedOnly: true });
+    if (legacySync) return { ...toResult(legacySync, 'lrclib-search', track), match: 'title-only' };
+  }
+
+  // Step 4 - relaxed duration match across all collected candidates.
   const relaxedPool = allResults.filter((entry) =>
     entry && !entry.instrumental && entry.syncedLyrics &&
     (duration === 0 || Math.abs((Number(entry.duration) || 0) - duration) <= DURATION_TOLERANCE_SECONDS * 2)
@@ -541,16 +747,35 @@ async function lookup({ rawTitle, artist, cleanTitleValue, cleanArtistValue, dur
   if (relaxedPool.length > 0) {
     const best = pickCandidate(relaxedPool, {
       duration,
-      title: cleanTitleValue,
+      title: split ? split.title : coreTitleValue,
       identityTitle: rawTitle,
-      artist: cleanArtistValue,
+      artist: split ? split.artist : cleanArtistValue,
       syncedOnly: true
     });
     if (best) return { ...toResult(best, 'lrclib-search', track), match: 'relaxed' };
   }
 
+  // Step 4b - Mashup / "Song A x Song B" fallback: search the primary song title.
+  const mashupParts = splitMashupTitles(split ? split.title : coreTitleValue);
+  for (const partTitle of mashupParts) {
+    const partHits = await runSearch(partTitle);
+    const partSync = pickCandidate(partHits, {
+      duration,
+      title: partTitle,
+      identityTitle: partTitle,
+      artist: split ? split.artist : cleanArtistValue,
+      syncedOnly: true
+    });
+    if (partSync) return { ...toResult(partSync, 'lrclib-search', track), match: 'remix' };
+  }
+
   // Step 5 - unsynced lyrics, preferring whichever search matched the title.
-  const plain = pickCandidate(allResults, { duration, title: cleanTitleValue, identityTitle: rawTitle, artist: cleanArtistValue });
+  const plain = pickCandidate(allResults, {
+    duration,
+    title: split ? split.title : coreTitleValue,
+    identityTitle: rawTitle,
+    artist: split ? split.artist : cleanArtistValue
+  });
   if (plain) return { ...toResult(plain, 'lrclib-search', track), match: 'standard' };
 
   const instrumental = allResults.some((entry) => entry && entry.instrumental);
@@ -586,7 +811,7 @@ async function fetchLyrics(track) {
   // Strip "(Slowed down)", "(Remastered)", "[Official Video]" and friends so the
   // match lands on the canonical title rather than a variant.
   const cleanTitleValue = cleanTitle(rawTitle);
-  const cleanArtistValue = cleanArtist(artist);
+  const cleanArtistValue = cleanLyricsArtist(artist);
   if (!cleanTitleValue) return { status: 'not-found', reason: 'missing-title' };
 
   // The raw title belongs in the key, not just the cleaned one: step 1 of the
@@ -621,4 +846,16 @@ async function fetchLyrics(track) {
   return result;
 }
 
-module.exports = { fetchLyrics, parseLrc, parseWordTimings, pickCandidate, resultSpeedVariant, cleanTitle, cleanArtist, sanitizeTitleForSearch };
+module.exports = {
+  fetchLyrics,
+  parseLrc,
+  parseWordTimings,
+  pickCandidate,
+  resultSpeedVariant,
+  cleanTitle,
+  cleanArtist,
+  cleanLyricsArtist,
+  stripVariantTags,
+  splitArtistTitle,
+  sanitizeTitleForSearch
+};

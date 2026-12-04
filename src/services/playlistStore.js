@@ -1,7 +1,20 @@
+import { sanitizeTrackForStorage } from './streamUrl.js';
+
 // Renderer side of playlist persistence. The Electron main process owns the
 // file; this module is the only place the renderer touches that channel, so the
 // rest of the app just asks for playlists and never learns how they are stored.
 const BRIDGE_MISSING = 'bridge-unavailable';
+
+const sanitizePlaylists = (playlists) => (Array.isArray(playlists) ? playlists.map((playlist) => {
+  if (!playlist || !Array.isArray(playlist.songs)) return playlist;
+  let changed = false;
+  const songs = playlist.songs.map((song) => {
+    const clean = sanitizeTrackForStorage(song);
+    if (clean !== song) changed = true;
+    return clean;
+  });
+  return changed ? { ...playlist, songs } : playlist;
+}) : []);
 
 /**
  * Reads the saved playlists. Never rejects: an unavailable store is a state the
@@ -18,7 +31,7 @@ export const loadPlaylists = async () => {
     if (!result || !Array.isArray(result.playlists)) {
       return { status: 'unavailable', playlists: [], reason: 'bridge-bad-payload' };
     }
-    return result;
+    return { ...result, playlists: sanitizePlaylists(result.playlists) };
   } catch (error) {
     return { status: 'unavailable', playlists: [], reason: 'bridge-threw', error: error?.message };
   }
@@ -31,7 +44,7 @@ export const savePlaylists = async (playlists) => {
   }
 
   try {
-    const result = await request(playlists);
+    const result = await request(sanitizePlaylists(playlists));
     if (result?.ok === true) return { ok: true, path: result.path };
     return { ok: false, reason: result?.reason || 'write-failed', error: result?.error, path: result?.path };
   } catch (error) {

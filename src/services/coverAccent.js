@@ -172,6 +172,11 @@ export function extractAccent(imageUrl) {
   const request = new Promise((resolve) => {
     const image = new Image();
     image.decoding = 'async';
+    const cleanUp = () => {
+      image.onload = null;
+      image.onerror = null;
+      image.src = '';
+    };
     image.onload = () => {
       const accent = readPixels(image);
       if (accent) {
@@ -179,9 +184,13 @@ export function extractAccent(imageUrl) {
         cache.set(url, accent);
         while (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
       }
+      cleanUp();
       resolve(accent);
     };
-    image.onerror = () => resolve(null);
+    image.onerror = () => {
+      cleanUp();
+      resolve(null);
+    };
     image.src = url;
   }).finally(() => pending.delete(url));
 

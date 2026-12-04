@@ -12,7 +12,7 @@ import { deriveWords } from '../src/services/lyricWords.js';
 import { MASTER_MISMATCH_SECONDS, OFFSET_MAX_SECONDS, readOffset, shouldRecheck, storeOffset } from '../src/services/lyricSync.js';
 
 const require = createRequire(import.meta.url);
-const { parseLrc, pickCandidate, resultSpeedVariant } = require('../electron/lyricsService.js');
+const { parseLrc, pickCandidate, resultSpeedVariant, stripVariantTags, splitArtistTitle, cleanLyricsArtist } = require('../electron/lyricsService.js');
 
 const lyrics = [
   { time: 10, text: 'first' },
@@ -410,6 +410,73 @@ const lyrics = [
     false,
     'a recording with no tag anywhere is not marked as a variant'
   );
+  assert.equal(
+    resultSpeedVariant({ title: 'ecstacy (slowed)', artist: 'SUICIDAL-IDOL' }, entry('ecstacy (slowed)', 'SUICIDAL-IDOL')),
+    false,
+    'when both the track and the matched LRCLIB sheet are already slowed, no second stretch is applied'
+  );
+}
+
+// YouTube search results for slowed + reverb, TikTok edits, and mixes:
+// unbracketed variant words and embedded "Artist - Title" with a third-party
+// uploader channel must still match the canonical song on LRCLIB.
+{
+  assert.equal(stripVariantTags('Lil Peep - Nuts (TikTok Version) Slowed'), 'Lil Peep - Nuts');
+  assert.equal(stripVariantTags('Rumah Ke Rumah - Slowed + Reverb'), 'Rumah Ke Rumah');
+  assert.equal(stripVariantTags('One More Time - Extended Mix'), 'One More Time');
+  assert.equal(cleanLyricsArtist('Hindia - Topic'), 'Hindia');
+  assert.equal(cleanLyricsArtist('HindiaVEVO'), 'Hindia');
+  assert.deepEqual(
+    splitArtistTitle('Lil Peep - Nuts (TikTok Version) Slowed'),
+    { artist: 'Lil Peep', title: 'Nuts' }
+  );
+
+  const canonicalNuts = {
+    trackName: 'Nuts',
+    artistName: 'Lil Peep',
+    duration: 85,
+    instrumental: false,
+    syncedLyrics: '[00:05.00] first\n[01:20.00] last'
+  };
+  const unrelatedSong = {
+    trackName: 'Some Other Track',
+    artistName: 'Other Artist',
+    duration: 115,
+    instrumental: false,
+    syncedLyrics: '[00:05.00] wrong\n[01:50.00] last'
+  };
+
+  const pickedEmbedded = pickCandidate(
+    [unrelatedSong, canonicalNuts],
+    {
+      duration: 115,
+      title: 'Lil Peep - Nuts (TikTok Version) Slowed',
+      identityTitle: 'Lil Peep - Nuts (TikTok Version) Slowed',
+      artist: 'Jalão Tetha Sujah',
+      syncedOnly: true
+    }
+  );
+  assert.equal(pickedEmbedded?.trackName, 'Nuts');
+  assert.equal(pickedEmbedded?.artistName, 'Lil Peep');
+
+  const canonicalHindia = {
+    trackName: 'Rumah Ke Rumah',
+    artistName: 'Hindia',
+    duration: 237,
+    instrumental: false,
+    syncedLyrics: '[00:10.00] menepi\n[03:50.00] pulang'
+  };
+  const pickedUnbracketedSlowed = pickCandidate(
+    [canonicalHindia],
+    {
+      duration: 285,
+      title: 'Rumah Ke Rumah - Slowed + Reverb',
+      identityTitle: 'Rumah Ke Rumah - Slowed + Reverb',
+      artist: 'Indo Sad Vibes',
+      syncedOnly: true
+    }
+  );
+  assert.equal(pickedUnbracketedSlowed?.trackName, 'Rumah Ke Rumah');
 }
 
 console.log('Lyric sync checks passed.');

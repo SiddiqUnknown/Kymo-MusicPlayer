@@ -1,11 +1,11 @@
 import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Download, Home, Search, Library, PlusSquare, Pencil, X } from 'lucide-react';
+import { ChevronLeft, Coffee, Download, Home, Search, Library, PlusSquare, Pencil, X } from 'lucide-react';
 import PlayPulseLogo from './PlayPulseLogo';
 import { playlistCover } from '../services/library';
 
 // Memoized so typing in the search box or ticking the player does not
 // reconcile the whole navigation tree.
-function Sidebar({ playlists = [], playlistsLoaded = true, currentView, selectedPlaylist, onNavigate, onShowImportModal, onDeletePlaylist, onEditPlaylist }) {
+function Sidebar({ playlists = [], playlistsLoaded = true, currentView, selectedPlaylist, onNavigate, onShowImportModal, onShowDonateModal, onDeletePlaylist, onEditPlaylist }) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [sidebarQuery, setSidebarQuery] = useState('');
   const sidebarSearchRef = useRef(null);
@@ -158,6 +158,20 @@ function Sidebar({ playlists = [], playlistsLoaded = true, currentView, selected
               <span className="sidebar-empty">No matching playlists</span>
             )}
           </div>
+
+          {onShowDonateModal && (
+            <div className="sidebar-donate">
+              <button
+                type="button"
+                className="btn-glass sidebar-donate-button"
+                onClick={onShowDonateModal}
+                tabIndex={isCollapsed ? -1 : 0}
+              >
+                <Coffee size={15} />
+                <span>Support SiddTify</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </aside>

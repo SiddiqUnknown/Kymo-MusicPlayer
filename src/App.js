@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Loader2, Music, Play, Plus, Search, X } from 'lucide-react';
+import { ChevronLeft, Coffee, Download, Loader2, Music, Play, Plus, PlusSquare, RefreshCw, Search, X } from 'lucide-react';
 import Sidebar from './components/Sidebar';
+import PlayPulseLogo from './components/PlayPulseLogo';
 import ImportModal from './components/ImportModal';
 import CreatePlaylistDialog from './components/CreatePlaylistDialog';
+import DonateModal from './components/DonateModal';
 import SongRow from './components/SongRow';
 import PlayerBar from './components/PlayerBar';
 import LyricsView from './components/LyricsView';
@@ -15,7 +17,28 @@ import AddToPlaylistMenu from './components/AddToPlaylistMenu';
 import TrackMenu from './components/TrackMenu';
 import QueuePanel from './components/QueuePanel';
 import { samplePlaylists } from './services/mockData';
-import { parsePlaylist, resolveFullAudio, getToolStatus, searchSongs, openExternalUrl, fetchTrendingMusic, fetchRecommendations, fetchSpotifyTrack, loadOfflineLibrary, downloadOfflineTracks, deleteOfflineTracks, offlineAudioUrl, OFFLINE_FAILURE_MESSAGES, RECOMMENDATION_FAILURE_MESSAGES, TRACK_IMPORT_FAILURE_MESSAGES, TRENDING_FAILURE_MESSAGES, describeImportFailure } from './services/ipcBridge';
+import {
+  parsePlaylist,
+  resolveFullAudio,
+  getToolStatus,
+  getSpotifyAuthStatus,
+  connectSpotifyAccount,
+  disconnectSpotifyAccount,
+  searchSongs,
+  openExternalUrl,
+  fetchTrendingMusic,
+  fetchRecommendations,
+  fetchSpotifyTrack,
+  loadOfflineLibrary,
+  downloadOfflineTracks,
+  deleteOfflineTracks,
+  offlineAudioUrl,
+  OFFLINE_FAILURE_MESSAGES,
+  RECOMMENDATION_FAILURE_MESSAGES,
+  TRACK_IMPORT_FAILURE_MESSAGES,
+  TRENDING_FAILURE_MESSAGES,
+  describeImportFailure
+} from './services/ipcBridge';
 import { loadPlaylists, savePlaylists, describeLoadFailure, describeSaveFailure } from './services/playlistStore';
 import { detectSource, extractSpotifyTrackId } from './services/playlistParser.mjs';
 import { audioPlayer } from './services/audioPlayer';
@@ -29,6 +52,7 @@ import {
   findPlaylistBySourceUrl,
   isSongInPlaylist,
   playlistCover,
+  refreshImportedPlaylist,
   removeSongFromPlaylist,
   updatePlaylist
 } from './services/library';
@@ -67,6 +91,7 @@ export default function App() {
 
   // Navigation & View state
   const [currentView, setCurrentView] = useState('home'); // 'home', 'search', 'library', 'playlist'
+  const [mobileHomeFilter, setMobileHomeFilter] = useState('all'); // 'all' | 'recent' | 'playlists' | 'foryou'
   const [selectedPlaylist, setSelectedPlaylist] = useState(null);
   // Starts empty so a restored library never appears behind the built-in one.
   // Every add/edit/delete runs through setPlaylists, so persisting on change is
@@ -115,12 +140,22 @@ export default function App() {
   // is nothing to personalise from" and "the file has not arrived yet", and the
   // home section swapped its heading because the two were the same state.
   const [historyLoaded, setHistoryLoaded] = useState(false);
-  const [toolStatus, setToolStatus] = useState({ ytDlpInstalled: false, ytDlpLabel: null, spotifyTokenConfigured: false, loaded: false });
+  const [toolStatus, setToolStatus] = useState({
+    ytDlpInstalled: false,
+    ytDlpLabel: null,
+    spotifyTokenConfigured: false,
+    spotifyConnected: false,
+    canConnectSpotify: false,
+    loaded: false
+  });
+  const [connectingSpotify, setConnectingSpotify] = useState(false);
+  const [resyncingPlaylistId, setResyncingPlaylistId] = useState(null);
 
   // Search field, so the clear button can hand the caret back to it
   const searchInputRef = useRef(null);
   // Last query that actually ran, so instant search does not re-run it.
   const lastSearchedRef = useRef('');
+  const searchRequestRef = useRef(0);
   
   // Carousel refs for smooth scrolling
   const playlistCarouselRef = useRef(null);
@@ -130,6 +165,8 @@ export default function App() {
   const [showImportModal, setShowImportModal] = useState(false);
   // Modal Create Playlist state
   const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
+  // Modal Donate state
+  const [showDonateModal, setShowDonateModal] = useState(false);
   // Modal Edit Playlist state, holding the playlist being edited
   const [playlistBeingEdited, setPlaylistBeingEdited] = useState(null);
   const [importUrl, setImportUrl] = useState('');
@@ -144,7 +181,7 @@ export default function App() {
   // across a search or a playlist change points at rows that are gone.
   const rowMenu = useAddToPlaylistMenu(`${currentView}|${selectedPlaylist?.id || ''}|${searchQuery}`);
   // Shortcuts stay out of the way while a modal owns the keyboard.
-  useKeyboardShortcuts({ enabled: !showImportModal && !showCreatePlaylist && !playlistBeingEdited, searchInputRef });
+  useKeyboardShortcuts({ enabled: !showImportModal && !showCreatePlaylist && !showDonateModal && !playlistBeingEdited, searchInputRef });
   // OS media controls and the window title follow the playing track.
 useMediaSession(currentTrack);
 
@@ -261,18 +298,20 @@ useMediaSession(currentTrack);
       const track = payload?.track;
       if (!track || !track.id || !track.resolvedDuration || track.resolvedDuration <= 0) return;
       setPlaylists((prev) => {
-        let changed = false;
+        let anyChanged = false;
         const next = prev.map((pl) => {
+          let playlistChanged = false;
           const songs = (pl.songs || []).map((s) => {
             if (s.id !== track.id) return s;
             const current = Number(s.duration);
             if (Number.isFinite(current) && current > 0) return s;
-            changed = true;
+            playlistChanged = true;
+            anyChanged = true;
             return { ...s, duration: track.resolvedDuration };
           });
-          return songs.length === (pl.songs || []).length && !changed ? pl : { ...pl, songs };
+          return playlistChanged ? { ...pl, songs } : pl;
         });
-        return changed ? next : prev;
+        return anyChanged ? next : prev;
       });
     });
     return () => unsubscribe();
@@ -315,15 +354,23 @@ useMediaSession(currentTrack);
   // External tool availability (yt-dlp, Spotify token)
   useEffect(() => {
     let cancelled = false;
-    getToolStatus().then(status => {
-      if (cancelled || !status?.success) {
-        if (!cancelled) setToolStatus(prev => ({ ...prev, loaded: true }));
+    Promise.all([getToolStatus(), getSpotifyAuthStatus()]).then(([status, spotifyAuth]) => {
+      if (cancelled) return;
+      if (!status?.success) {
+        setToolStatus(prev => ({
+          ...prev,
+          spotifyConnected: Boolean(spotifyAuth?.connected),
+          canConnectSpotify: Boolean(spotifyAuth?.supported),
+          loaded: true
+        }));
         return;
       }
       setToolStatus({
         ytDlpInstalled: Boolean(status.data?.ytDlp?.installed),
         ytDlpLabel: status.data?.ytDlp?.label || null,
         spotifyTokenConfigured: Boolean(status.data?.spotifyTokenConfigured),
+        spotifyConnected: Boolean(status.data?.spotifyConnected || spotifyAuth?.connected),
+        canConnectSpotify: Boolean(spotifyAuth?.supported),
         loaded: true
       });
     }).catch(() => {
@@ -539,8 +586,8 @@ useMediaSession(currentTrack);
   // Memoized so the row list and the callbacks it depends on keep a stable
   // identity across renders.
   const playableSongs = useMemo(
-    () => playlistSongs?.filter(song => Boolean(song?.audioUrl) || song?.requiresFullAudio === true) ?? [],
-    [playlistSongs]
+    () => playlistSongs?.filter(song => Boolean(song?.audioUrl) || song?.requiresFullAudio === true || offlineIds.has(song?.id)) ?? [],
+    [playlistSongs, offlineIds]
   );
   // Liked Songs has its own entry at the top of the add menu, so it is not
   // repeated in the playlist list underneath it.
@@ -689,7 +736,9 @@ useMediaSession(currentTrack);
       return;
     }
 
-    setOfflineProgress({ done: 0, total: missing.length, percent: 0, title: null, phase: 'starting' });
+    const initialProgress = { done: 0, total: missing.length, percent: 0, title: null, phase: 'starting' };
+    offlineProgressRef.current = initialProgress;
+    setOfflineProgress(initialProgress);
     try {
       const result = await downloadOfflineTracks(
         missing.map(({ id, title, artist, sourcePageUrl }) => ({ id, title, artist, sourcePageUrl }))
@@ -729,7 +778,9 @@ useMediaSession(currentTrack);
   const handleDownloadTrack = useCallback(async (track) => {
     if (!track?.id || offlineProgressRef.current) return;
 
-    setOfflineProgress({ done: 0, total: 1, percent: 0, title: track.title, phase: 'starting' });
+    const initialProgress = { done: 0, total: 1, percent: 0, title: track.title, phase: 'starting' };
+    offlineProgressRef.current = initialProgress;
+    setOfflineProgress(initialProgress);
     try {
       const result = await downloadOfflineTracks([{ id: track.id, title: track.title, artist: track.artist, sourcePageUrl: track.sourcePageUrl }]);
 
@@ -885,6 +936,93 @@ const handlePlayPlaylistSong = useCallback((song) => {
     selectTrack(song, [song]);
   }, [closeImportModal, selectTrack]);
 
+  const handleConnectSpotify = useCallback(async () => {
+    if (connectingSpotify) return;
+    setConnectingSpotify(true);
+    try {
+      const result = await connectSpotifyAccount();
+      if (result?.connected) {
+        setToolStatus(prev => ({ ...prev, spotifyConnected: true }));
+        showToast('Spotify account connected');
+      } else if (result?.reason && result.reason !== 'cancelled' && result.reason !== 'login-already-open') {
+        showToast('Could not connect Spotify account', { tone: 'error' });
+      }
+    } finally {
+      setConnectingSpotify(false);
+    }
+  }, [connectingSpotify]);
+
+  const handleDisconnectSpotify = useCallback(async () => {
+    if (connectingSpotify) return;
+    setConnectingSpotify(true);
+    try {
+      await disconnectSpotifyAccount();
+      setToolStatus(prev => ({ ...prev, spotifyConnected: false }));
+      showToast('Spotify account disconnected');
+    } finally {
+      setConnectingSpotify(false);
+    }
+  }, [connectingSpotify]);
+
+  const fetchAndPreparePlaylist = useCallback(async (url, onProgress) => {
+    const source = detectSource(url);
+    onProgress?.(15, `Fetching ${source} playlist metadata...`);
+
+    let result;
+    try {
+      result = await parsePlaylist(url);
+    } catch (error) {
+      console.error('[Import] Playlist fetch failed:', error);
+      result = { success: false, reason: 'bridge-threw', message: error?.message };
+    }
+
+    if (!result.success) {
+      return { success: false, result };
+    }
+
+    onProgress?.(80, `Parsed ${result.data.tracks.length} tracks...`);
+
+    // Tracks with no art get artwork from iTunes, so rows never repeat one cover.
+    const { tracks: songs, filled } = await backfillCovers(result.data.tracks);
+    if (filled > 0) {
+      onProgress?.(95, `Fetched artwork for ${filled} of ${songs.length} tracks...`);
+    }
+
+    return {
+      success: true,
+      importedData: {
+        ...result.data,
+        source,
+        songs
+      }
+    };
+  }, []);
+
+  const handleResyncPlaylist = useCallback(async (playlist) => {
+    if (!playlist?.sourceUrl || resyncingPlaylistId) return;
+    setResyncingPlaylistId(playlist.id);
+    try {
+      const outcome = await fetchAndPreparePlaylist(playlist.sourceUrl);
+      if (!outcome.success) {
+        showToast(describeImportFailure(outcome.result), { tone: 'error' });
+        return;
+      }
+
+      const { playlists: next, playlist: updated } = refreshImportedPlaylist(
+        playlists,
+        playlist.id,
+        outcome.importedData,
+        playlist.sourceUrl
+      );
+      commitLibraryChange(next, playlist.id);
+      if (updated) {
+        showToast(`Synced "${updated.name}" (${updated.songs.length} songs)`);
+      }
+    } finally {
+      setResyncingPlaylistId(null);
+    }
+  }, [commitLibraryChange, fetchAndPreparePlaylist, playlists, resyncingPlaylistId]);
+
   const handleImportSubmit = useCallback(async (event) => {
     event.preventDefault();
     const url = importUrl.trim();
@@ -897,66 +1035,51 @@ const handlePlayPlaylistSong = useCallback((song) => {
       return;
     }
 
-
-    // Re-importing the same link used to append a second, identical playlist.
-    // The existing one is opened instead, so the library never gains a dupe.
-    const alreadyImported = findPlaylistBySourceUrl(playlists, url);
-    if (alreadyImported) {
-      showToast(`"${alreadyImported.name}" is already in your library`);
-      closeImportModal();
-      openPlaylist(alreadyImported);
-      return;
-    }
-
-    const source = detectSource(url);
+    const existing = findPlaylistBySourceUrl(playlists, url);
     setImporting(true);
     setImportError('');
-    setImportProgress(15);
-    setImportStatusText(`Fetching ${source} playlist metadata...`);
 
-    let result;
-    try {
-      result = await parsePlaylist(url);
-    } catch (error) {
-      console.error('[Import] Playlist fetch failed:', error);
-      result = { success: false, reason: 'bridge-threw', message: error?.message };
-    }
+    const outcome = await fetchAndPreparePlaylist(url, (pct, text) => {
+      setImportProgress(pct);
+      setImportStatusText(text);
+    });
 
-    if (!result.success) {
-      console.warn('[Import] Import failed:', result.reason, result.message);
+    if (!outcome.success) {
+      console.warn('[Import] Import failed:', outcome.result.reason, outcome.result.message);
       setImporting(false);
       setImportProgress(0);
       setImportStatusText('');
-      setImportError(describeImportFailure(result));
+      setImportError(describeImportFailure(outcome.result));
       return;
     }
 
+    const { importedData } = outcome;
 
-    setImportProgress(80);
-    setImportStatusText(`Parsed ${result.data.tracks.length} tracks...`);
+    let targetPlaylist;
+    if (existing) {
+      const refreshed = refreshImportedPlaylist(playlists, existing.id, importedData, url);
+      commitLibraryChange(refreshed.playlists, existing.id);
+      targetPlaylist = refreshed.playlist || existing;
+      showToast(`Re-synced "${targetPlaylist.name}" (${targetPlaylist.songs.length} songs)`);
+    } else {
+      const importCount = playlists.filter(pl => pl.sourceUrl).length + 1;
+      targetPlaylist = {
+        id: `imported-${Date.now()}-${importCount}`,
+        name: importedData.name || `${importedData.source} Playlist ${importCount}`,
+        owner: importedData.owner,
+        cover: importedData.cover,
+        description: importedData.description || `Imported from ${importedData.source}`,
+        songs: importedData.songs,
+        trackTotal: importedData.trackTotal,
+        tracksTruncated: importedData.tracksTruncated === true,
+        sourceTrackLimit: importedData.sourceTrackLimit,
+        source: importedData.source,
+        sourceUrl: importedData.sourceUrl || url,
+        importedVia: importedData.via
+      };
+      setPlaylists(prev => [...prev, targetPlaylist]);
+    }
 
-    // Tracks the embed payload gave no art for get artwork from iTunes, so the
-    // list never ends up with one image repeated on every row.
-    const { tracks: songs, filled } = await backfillCovers(result.data.tracks);
-    if (filled > 0) setImportStatusText(`Fetched artwork for ${filled} of ${songs.length} tracks...`);
-
-    const importCount = playlists.filter(pl => pl.sourceUrl).length + 1;
-    const newPlaylist = {
-      id: `imported-${Date.now()}-${importCount}`,
-      name: result.data.name || `${source} Playlist ${importCount}`,
-      owner: result.data.owner,
-      cover: result.data.cover,
-      description: result.data.description || `Imported from ${source}`,
-      songs,
-      trackTotal: result.data.trackTotal,
-      tracksTruncated: result.data.tracksTruncated === true,
-      sourceTrackLimit: result.data.sourceTrackLimit,
-      source,
-      sourceUrl: result.data.sourceUrl || url,
-      importedVia: result.data.via
-    };
-
-    setPlaylists(prev => [...prev, newPlaylist]);
     setImportProgress(100);
     setImportStatusText('Import complete!');
     setImporting(false);
@@ -966,15 +1089,15 @@ const handlePlayPlaylistSong = useCallback((song) => {
     setImportStatusText('');
     setImportError('');
 
-    setSelectedPlaylist(newPlaylist);
-    setCurrentView('playlist');
-  }, [closeImportModal, importing, importUrl, importTrackLink, openPlaylist, playlists]);
+    openPlaylist(targetPlaylist);
+  }, [commitLibraryChange, fetchAndPreparePlaylist, importing, importUrl, importTrackLink, openPlaylist, playlists]);
 
   const handleSearchChange = useCallback((event) => setSearchQuery(event.target.value), []);
 
   // Clearing takes the results with it: they belong to the query that is now
   // gone, and leaving them would show a result list under an empty input.
   const handleClearSearch = useCallback(() => {
+    searchRequestRef.current += 1;
     setSearchQuery('');
     setSearchResults([]);
     setSearchError(null);
@@ -999,11 +1122,13 @@ const runSearch = useCallback(async (queryArg) => {
     lastSearchedRef.current = query;
     setSearchHistory(rememberSearch(query));
 
+    const requestId = ++searchRequestRef.current;
     setSearchStatus('loading');
     setSearchError(null);
     setSearchErrorDetail(null);
 
     const result = await searchSongs(query);
+    if (requestId !== searchRequestRef.current) return;
     if (result.success) {
       setSearchResults(result.results);
       setSearchStatus('done');
@@ -1303,6 +1428,9 @@ return () => { cancelled = true; };
     if (!result.ok) showToast('That link could not be opened', { tone: 'error' });
   }, []);
 
+  const handleOpenDonateModal = useCallback(() => setShowDonateModal(true), []);
+  const handleCloseDonateModal = useCallback(() => setShowDonateModal(false), []);
+
   const handleEditPlaylist = useCallback((playlist) => {
     if (!playlist || playlistsStatus === 'loading') return;
     setPlaylistBeingEdited(playlist);
@@ -1347,6 +1475,7 @@ return () => { cancelled = true; };
           selectedPlaylist={selectedPlaylist}
           onNavigate={handleNavigate}
           onShowImportModal={handleShowImportModal}
+          onShowDonateModal={handleOpenDonateModal}
           onDeletePlaylist={handleDeletePlaylist}
           onEditPlaylist={handleEditPlaylist}
         />
@@ -1355,7 +1484,8 @@ return () => { cancelled = true; };
           {showLyrics ? (
             <LyricsView track={currentTrack} onClose={handleCloseLyrics} />
           ) : (
-            <div className="glass-strong animate-fadeIn app-view">
+            <div className="glass-strong animate-fadeIn app-view" data-view={currentView}>
+              <div className="app-view-scroll">
               {/* Top Bar */}
               <div className="app-view-topbar">
                 <div className="app-view-tabs">
@@ -1392,6 +1522,64 @@ return () => { cancelled = true; };
 
               {currentView === 'home' && (
                 <div className="app-view-body app-view-body-home">
+                  <header className="mobile-home-header">
+                    <div className="mobile-home-brand">
+                      <PlayPulseLogo size={28} />
+                      <div className="mobile-home-titles">
+                        <span className="mobile-home-eyebrow">SiddTify</span>
+                        <h1 className="mobile-home-greeting">{getGreeting()}</h1>
+                      </div>
+                    </div>
+                    <div className="mobile-home-actions">
+                      <button
+                        type="button"
+                        className="btn-glass mobile-icon-pill"
+                        onClick={handleOpenDonateModal}
+                        aria-label="Support SiddTify"
+                        title="Support SiddTify"
+                      >
+                        <Coffee size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-glass mobile-icon-pill"
+                        onClick={handleOpenCreatePlaylist}
+                        aria-label="New Playlist"
+                        title="New Playlist"
+                      >
+                        <Plus size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-glass mobile-icon-pill"
+                        onClick={handleShowImportModal}
+                        aria-label="Import Playlist"
+                        title="Import Playlist"
+                      >
+                        <PlusSquare size={18} />
+                      </button>
+                    </div>
+                  </header>
+
+                  <div className="mobile-home-chips" role="group" aria-label="Home sections">
+                    {[
+                      { id: 'all', label: 'All' },
+                      { id: 'recent', label: 'Recent' },
+                      { id: 'playlists', label: 'Playlists' },
+                      { id: 'foryou', label: 'For You' }
+                    ].map((chip) => (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        aria-pressed={mobileHomeFilter === chip.id}
+                        className={`mobile-filter-chip${mobileHomeFilter === chip.id ? ' is-active' : ''}`}
+                        onClick={() => setMobileHomeFilter(chip.id)}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+
                   {/* Hero Banner */}
                   <div className="home-banner">
                     <div className="home-banner-text">
@@ -1413,7 +1601,10 @@ return () => { cancelled = true; };
                   </div>
 
                   {/* Recently Played Compact Grid */}
-                  <section className="home-recently-played">
+                  <section
+                    className="home-recently-played"
+                    data-mobile-hidden={mobileHomeFilter !== 'all' && mobileHomeFilter !== 'recent' ? 'true' : undefined}
+                  >
                     <h2 className="home-greeting">{getGreeting()}</h2>
                     {recentTracks.length > 0 ? (
                       <div className="home-recent-grid">
@@ -1455,7 +1646,10 @@ return () => { cancelled = true; };
                   </section>
 
                   {/* Playlists Carousel with Navigation */}
-                  <section className="home-section">
+                  <section
+                    className="home-section"
+                    data-mobile-hidden={mobileHomeFilter !== 'all' && mobileHomeFilter !== 'playlists' ? 'true' : undefined}
+                  >
                     <div className="home-section-header">
                       <div className="home-section-titles">
                         <span className="home-section-subtitle">Your collection</span>
@@ -1508,7 +1702,10 @@ return () => { cancelled = true; };
                   </section>
 
                   {/* For You / Trending Carousel with Navigation */}
-                  <section className="home-section">
+                  <section
+                    className="home-section"
+                    data-mobile-hidden={mobileHomeFilter !== 'all' && mobileHomeFilter !== 'foryou' ? 'true' : undefined}
+                  >
                     <div className="home-section-header">
                       <div className="home-section-titles">
                         <span className="home-section-subtitle">
@@ -1636,7 +1833,19 @@ return () => { cancelled = true; };
 
               {currentView === 'library' && (
                 <div className="app-view-body">
-                  <h1 className="app-view-title">Your Library</h1>
+                  <div className="library-header">
+                    <h1 className="app-view-title">Your Library</h1>
+                    <div className="mobile-only-actions">
+                      <button type="button" className="btn-glass" onClick={handleOpenCreatePlaylist}>
+                        <Plus size={15} />
+                        <span>New</span>
+                      </button>
+                      <button type="button" className="btn-glass" onClick={handleShowImportModal}>
+                        <PlusSquare size={15} />
+                        <span>Import</span>
+                      </button>
+                    </div>
+                  </div>
                   <div className="card-grid">
                     {playlists.map(pl => (
                       <div key={pl.id} className="card-hover glass playlist-card" onClick={() => openPlaylist(pl)}>
@@ -1714,12 +1923,45 @@ return () => { cancelled = true; };
                       <span>
                         Showing {selectedPlaylist.songs?.length ?? 0} of {selectedPlaylist.trackTotal ?? '?'} songs.
                         {selectedPlaylist.sourceTrackLimit
-                          ? ` Spotify's public embed page only exposes ${selectedPlaylist.sourceTrackLimit} tracks per playlist without authentication.`
+                          ? ` This playlist was previously capped at ${selectedPlaylist.sourceTrackLimit} tracks by the embed fallback.`
                           : ''}{' '}
-                        Install yt-dlp or set SPOTIFY_ACCESS_TOKEN to import the complete tracklist.
+                        Re-sync to fetch the complete tracklist.
                       </span>
+                      <div className="playlist-notice-actions">
+                        {selectedPlaylist?.sourceUrl && (
+                          <button
+                            type="button"
+                            className="btn-glass playlist-notice-btn"
+                            onClick={() => handleResyncPlaylist(selectedPlaylist)}
+                            disabled={resyncingPlaylistId === selectedPlaylist.id}
+                          >
+                            <RefreshCw size={14} className={resyncingPlaylistId === selectedPlaylist.id ? 'is-spinning' : ''} />
+                            <span>{resyncingPlaylistId === selectedPlaylist.id ? 'Syncing...' : 'Re-sync Full Playlist'}</span>
+                          </button>
+                        )}
+                        {toolStatus.canConnectSpotify && !toolStatus.spotifyConnected && (
+                          <button
+                            type="button"
+                            className="btn-glass playlist-notice-btn"
+                            onClick={handleConnectSpotify}
+                            disabled={connectingSpotify}
+                          >
+                            <span>{connectingSpotify ? 'Connecting...' : 'Connect Spotify'}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
+
+                  <button
+                    type="button"
+                    className="btn-glass mobile-back-btn"
+                    onClick={() => goToView('library')}
+                    aria-label="Back to Library"
+                  >
+                    <ChevronLeft size={18} />
+                    <span>Library</span>
+                  </button>
 
                   <div className="playlist-header">
                     {playlistCover(selectedPlaylist) ? (
@@ -1756,6 +1998,17 @@ return () => { cancelled = true; };
                         >
                           Edit
                         </button>
+                        {selectedPlaylist?.sourceUrl && (
+                          <button
+                            className="btn-glass"
+                            onClick={() => handleResyncPlaylist(selectedPlaylist)}
+                            disabled={resyncingPlaylistId === selectedPlaylist.id}
+                            title="Re-sync tracks from source playlist"
+                          >
+                            <RefreshCw size={15} className={resyncingPlaylistId === selectedPlaylist.id ? 'is-spinning' : ''} />
+                            <span>{resyncingPlaylistId === selectedPlaylist.id ? 'Syncing...' : 'Sync'}</span>
+                          </button>
+                        )}
                         <button
                           className="btn-glass playlist-offline-button"
                           onClick={handleDownloadPlaylist}
@@ -1819,6 +2072,7 @@ isActive={isSameTrack(track, currentTrack)}
                   )}
                 </div>
               )}
+              </div>
             </div>
           )}
         </div>
@@ -1881,6 +2135,13 @@ isActive={isSameTrack(track, currentTrack)}
         />
       )}
 
+      {showDonateModal && (
+        <DonateModal
+          onOpenExternal={handleOpenExternal}
+          onClose={handleCloseDonateModal}
+        />
+      )}
+
       {playlistBeingEdited && (
         <EditPlaylistDialog
           playlist={playlistBeingEdited}
@@ -1900,6 +2161,10 @@ isActive={isSameTrack(track, currentTrack)}
           statusText={importStatusText}
           error={importError}
           toolStatus={toolStatus}
+          canConnectSpotify={toolStatus.canConnectSpotify}
+          connectingSpotify={connectingSpotify}
+          onConnectSpotify={handleConnectSpotify}
+          onDisconnectSpotify={handleDisconnectSpotify}
         />
       )}
     </div>

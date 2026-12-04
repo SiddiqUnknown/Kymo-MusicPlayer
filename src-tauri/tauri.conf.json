@@ -20,8 +20,9 @@
         "resizable": true,
         "fullscreen": false,
         "decorations": false,
-        "transparent": true,
-        "shadow": true
+        "transparent": false,
+        "shadow": true,
+        "additionalBrowserArgs": "--disable-gpu --js-flags=\"--max-old-space-size=128 --optimize-for-size\" --num-raster-threads=3 --disable-breakpad --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,SkiaGraphite,Vulkan --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-extensions --renderer-process-limit=1 --disk-cache-size=52428800 --media-cache-size=20971520"
       }
     ],
     "security": {
@@ -30,12 +31,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.icns",
       "icons/icon.ico"
     ]
   }

@@ -1,3 +1,5 @@
+const http = require('node:http');
+const https = require('node:https');
 const { runYtDlp, resolveYtDlpCommand } = require('./ytDlp.js');
 
 const DEFAULT_INVIDIOUS = [
@@ -177,14 +179,20 @@ async function fetchJson(url, headers = {}) {
   }
 }
 
-const YT_DLP_AUDIO_FORMAT = 'bestaudio[acodec!=none]/bestaudio/best';
+const YT_DLP_AUDIO_FORMAT = 'bestaudio[protocol^=http][protocol!*=m3u8][protocol!*=dash][acodec!=none]/bestaudio[acodec!=none]/best[protocol^=http][protocol!*=m3u8][acodec!=none]/best';
+const YT_DLP_ANDROID_FORMAT = 'bestaudio[protocol^=http][protocol!*=m3u8]/best[protocol^=http][protocol!*=m3u8]';
+const PROBE_BACKOFF_MS = [1000, 1200, 1500, 1800, 2000];
 
 // iTunes previews are 30 seconds, so anything in that range is a clip and not
 // the track. A source that reports its duration in this window is rejected and
 // the next candidate/provider gets a turn; one that reports nothing is left for
 // the player's own metadata check to judge.
 const MIN_FULL_AUDIO_SECONDS = 35;
-const isPreviewLength = (seconds) => {
+const isPreviewLength = (seconds, expectedDurationSeconds = 0) => {
+  const expected = Number(expectedDurationSeconds);
+  if (Number.isFinite(expected) && expected > 0 && expected < MIN_FULL_AUDIO_SECONDS) {
+    return false;
+  }
   const value = Number(seconds);
   return Number.isFinite(value) && value > 0 && value < MIN_FULL_AUDIO_SECONDS;
 };
@@ -194,14 +202,22 @@ function usableUrl(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+function isDirectHttpPlayableFormat(format) {
+  const url = usableUrl(format?.url);
+  if (!url || !/^https?:\/\//i.test(url)) return false;
+  if (String(format?.ext || '').toLowerCase() === 'mhtml') return false;
+  const proto = String(format?.protocol || '').toLowerCase();
+  if (proto.includes('m3u8') || proto.includes('dash')) return false;
+  if (url.toLowerCase().includes('.m3u8')) return false;
+  if (format?.acodec && String(format.acodec).toLowerCase() === 'none') return false;
+  return true;
+}
+
 function pickBestAudioUrl(entry) {
   const formats = Array.isArray(entry?.formats) ? entry.formats : [];
-  // The storyboard formats claim to have no video as well, and they are
-  // images: one of them handed to the player as a stream is a track that
-  // never plays. They are out of the pool whatever else is in it.
-  const playable = formats.filter((format) => usableUrl(format?.url) && format?.ext !== 'mhtml');
-  // Audio only, and nothing else: a format with no audio codec is not a
-  // recording of the song.
+  // Storyboards (mhtml) and HLS manifests (m3u8) are excluded so <audio> only
+  // receives direct progressive HTTP audio/media URLs it can play reliably.
+  const playable = formats.filter(isDirectHttpPlayableFormat);
   const audioOnly = playable.filter((format) => (
     format?.acodec
     && format.acodec !== 'none'
@@ -209,7 +225,126 @@ function pickBestAudioUrl(entry) {
   ));
   const pool = audioOnly.length ? audioOnly : playable;
   const best = pool.sort((a, b) => (b.abr || b.tbr || b.abitrate || 0) - (a.abr || a.tbr || a.abitrate || 0))[0];
-  return usableUrl(best?.url);
+  if (usableUrl(best?.url)) return usableUrl(best.url);
+  return isDirectHttpPlayableFormat(entry) ? usableUrl(entry.url) : null;
+}
+
+function sleepWithSignal(ms, signal) {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let timer;
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function probeStreamUrl(targetUrl, { signal, timeoutMs = 6000, maxRedirects = 5 } = {}) {
+  const attemptProbe = (url, redirectsLeft) => new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ status: 0, aborted: true });
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      resolve({ status: 0, reason: 'invalid-url' });
+      return;
+    }
+
+    const transport = parsed.protocol === 'http:' ? http : https;
+    let settled = false;
+    const finish = (outcome) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      resolve(outcome);
+    };
+
+    const req = transport.request(parsed, {
+      method: 'GET',
+      family: 4,
+      timeout: timeoutMs,
+      headers: {
+        'User-Agent': USER_AGENT,
+        Range: 'bytes=0-1023'
+      }
+    }, (res) => {
+      const status = Number(res.statusCode) || 0;
+      const location = res.headers?.location;
+      const contentType = String(res.headers?.['content-type'] || '').toLowerCase();
+      res.destroy();
+
+      if ([301, 302, 303, 307, 308].includes(status) && location && redirectsLeft > 0) {
+        let nextUrl;
+        try {
+          nextUrl = new URL(location, parsed).toString();
+        } catch {
+          finish({ status, contentType });
+          return;
+        }
+        attemptProbe(nextUrl, redirectsLeft - 1).then(finish);
+        return;
+      }
+
+      finish({ status, contentType });
+    });
+
+    const onAbort = () => {
+      req.destroy();
+      finish({ status: 0, aborted: true });
+    };
+
+    req.on('timeout', () => {
+      req.destroy();
+      finish({ status: 0, reason: 'probe-timeout' });
+    });
+    req.on('error', (error) => {
+      finish({ status: 0, reason: error?.code || error?.message || 'probe-error' });
+    });
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+    req.end();
+  });
+
+  return attemptProbe(targetUrl, maxRedirects);
+}
+
+async function waitForStreamReady(url, { signal, delaysMs = PROBE_BACKOFF_MS, probeFn = probeStreamUrl } = {}) {
+  for (let attempt = 0; attempt <= delaysMs.length; attempt++) {
+    if (signal?.aborted) return { ok: false, aborted: true };
+
+    const res = await probeFn(url, { signal });
+    if (res?.aborted || signal?.aborted) return { ok: false, aborted: true };
+
+    if (res?.status === 200 || res?.status === 206) {
+      const ct = String(res.contentType || '').toLowerCase();
+      if (ct.startsWith('text/') || ct.includes('mpegurl')) {
+        return { ok: false, reason: 'non-media-content-type' };
+      }
+      return { ok: true };
+    }
+
+    if (res?.status === 403 && attempt < delaysMs.length) {
+      const slept = await sleepWithSignal(delaysMs[attempt], signal);
+      if (!slept) return { ok: false, aborted: true };
+      continue;
+    }
+
+    return {
+      ok: false,
+      reason: res?.status ? `http-${res.status}` : (res?.reason || 'probe-failed')
+    };
+  }
+  return { ok: false, reason: 'http-403' };
 }
 
 // Search engines match far better on a clean title. Bracketed qualifiers are
@@ -241,57 +376,118 @@ function buildSearchQueries(wanted) {
   return queries;
 }
 
-async function runYtDlpQuery(query, signal) {
-  const jsonRun = await runYtDlp([
-    '--no-warnings', '--no-playlist', '--no-config', '--ignore-config',
-    '-f', YT_DLP_AUDIO_FORMAT, '-J', query
-  ], { timeoutMs: 45000, signal });
+function isLiveEntry(entry) {
+  if (entry?.is_live === true) return true;
+  const liveStatus = String(entry?.live_status || '').toLowerCase();
+  return liveStatus === 'is_live' || liveStatus === 'is_upcoming';
+}
 
-  if (!jsonRun.ok && jsonRun.reason === 'aborted') {
-    return { ok: false, reason: 'aborted', stderr: jsonRun.stderr };
+async function runYtDlpJson(args, signal) {
+  const jsonRun = await runYtDlp(args, { timeoutMs: 30000, signal });
+  if (!jsonRun.ok) {
+    return { ok: false, reason: jsonRun.reason, stderr: jsonRun.stderr };
+  }
+  try {
+    const parsed = JSON.parse(jsonRun.stdout);
+    return { ok: true, entry: parsed?.entries?.[0] ?? parsed };
+  } catch (error) {
+    console.warn('[StreamResolver] yt-dlp JSON parse failed:', error.message);
+    return { ok: false, reason: 'yt-dlp-invalid-json', stderr: error.message };
+  }
+}
+
+async function tryYtDlpCandidate(entry, provider, signal, expectedDurationSeconds) {
+  if (!entry || isLiveEntry(entry)) {
+    return { ok: false, reason: 'live-or-missing' };
+  }
+  const durationSeconds = Number(entry?.duration) || null;
+  if (isPreviewLength(durationSeconds, expectedDurationSeconds)) {
+    return { ok: false, reason: 'preview-length' };
+  }
+  const url = pickBestAudioUrl(entry);
+  if (!url) {
+    return { ok: false, reason: 'no-playable-url' };
+  }
+  const readiness = await waitForStreamReady(url, { signal });
+  if (readiness.aborted) {
+    return { ok: false, reason: 'aborted' };
+  }
+  if (!readiness.ok) {
+    return { ok: false, reason: readiness.reason };
+  }
+  return {
+    ok: true,
+    resolved: {
+      audioUrl: url,
+      provider,
+      title: entry?.title || null,
+      durationSeconds,
+      matchedTitle: entry?.title || null
+    }
+  };
+}
+
+async function runYtDlpQuery(query, signal, { expectedDurationSeconds = 0 } = {}) {
+  const baseArgs = ['-4', '--no-warnings', '--no-playlist', '--no-config', '--ignore-config', '--socket-timeout', '15'];
+
+  const defaultRun = await runYtDlpJson([...baseArgs, '-f', YT_DLP_AUDIO_FORMAT, '-J', query], signal);
+  if (defaultRun.reason === 'aborted') {
+    return { ok: false, reason: 'aborted', stderr: defaultRun.stderr };
   }
 
-  if (jsonRun.ok) {
-    try {
-      const parsed = JSON.parse(jsonRun.stdout);
-      const entry = parsed?.entries?.[0] ?? parsed;
-      const url = pickBestAudioUrl(entry);
-      if (url) {
-        return {
-          ok: true,
-          resolved: {
-            audioUrl: url,
-            provider: 'yt-dlp',
-            title: entry?.title || null,
-            durationSeconds: Number(entry?.duration) || null,
-            matchedTitle: entry?.title || null
-          }
-        };
-      }
-    } catch (error) {
-      console.warn('[StreamResolver] yt-dlp JSON parse failed:', error.message);
-    }
+  let discoveredPageUrl = null;
+  let lastFailure = defaultRun;
+
+  if (defaultRun.ok) {
+    discoveredPageUrl = usableUrl(defaultRun.entry?.webpage_url);
+    const attempt = await tryYtDlpCandidate(defaultRun.entry, 'yt-dlp', signal, expectedDurationSeconds);
+    if (attempt.ok || attempt.reason === 'aborted') return attempt;
+    lastFailure = attempt;
+  }
+
+  // Default tv_samsung streams occasionally stay HTTP 403 behind pre-roll ad
+  // gates or missing PO tokens; android returns an immediately playable stream.
+  const androidTarget = discoveredPageUrl || query;
+  const androidRun = await runYtDlpJson(
+    [...baseArgs, '--extractor-args', 'youtube:player_client=android', '-f', YT_DLP_ANDROID_FORMAT, '-J', androidTarget],
+    signal
+  );
+  if (androidRun.reason === 'aborted') {
+    return { ok: false, reason: 'aborted', stderr: androidRun.stderr };
+  }
+  if (androidRun.ok) {
+    const attempt = await tryYtDlpCandidate(androidRun.entry, 'yt-dlp:android', signal, expectedDurationSeconds);
+    if (attempt.ok || attempt.reason === 'aborted') return attempt;
+    lastFailure = attempt;
   }
 
   const plainRun = await runYtDlp([
-    '--no-warnings', '--no-playlist', '--no-config', '--ignore-config',
-    '-f', YT_DLP_AUDIO_FORMAT, '-g', query
-  ], { timeoutMs: 45000, signal });
+    ...baseArgs, '-f', YT_DLP_AUDIO_FORMAT, '-g', query
+  ], { timeoutMs: 30000, signal });
+
+  if (plainRun.reason === 'aborted') {
+    return { ok: false, reason: 'aborted', stderr: plainRun.stderr };
+  }
 
   if (plainRun.ok) {
     const url = plainRun.stdout
       .split(/\r?\n/)
       .map(line => line.trim())
-      .find(line => /^https?:\/\//.test(line));
+      .find(line => /^https?:\/\//.test(line) && !line.toLowerCase().includes('.m3u8'));
     if (url) {
-      return {
-        ok: true,
-        resolved: { audioUrl: url, provider: 'yt-dlp', title: null, durationSeconds: null, matchedTitle: query }
-      };
+      const readiness = await waitForStreamReady(url, { signal });
+      if (readiness.aborted) return { ok: false, reason: 'aborted' };
+      if (readiness.ok) {
+        return {
+          ok: true,
+          resolved: { audioUrl: url, provider: 'yt-dlp', title: null, durationSeconds: null, matchedTitle: query }
+        };
+      }
+      lastFailure = { reason: readiness.reason };
     }
   }
 
-  return { ok: false, reason: plainRun.reason || jsonRun.reason || 'yt-dlp-no-result', stderr: plainRun.stderr || jsonRun.stderr };
+  return { ok: false, reason: lastFailure?.reason || plainRun.reason || 'yt-dlp-no-result', stderr: plainRun.stderr || defaultRun.stderr };
 }
 
 // Resolves a full-length stream through the locally installed yt-dlp. When the
@@ -305,18 +501,17 @@ async function resolveViaYtDlp(wanted, signal) {
 
   const directUrl = String(wanted?.sourcePageUrl || '').trim();
   const queries = directUrl ? [directUrl] : buildSearchQueries(wanted);
+  const expectedDurationSeconds = Number(wanted?.durationSeconds) || 0;
   const attempts = [];
   let lastFailure = null;
 
   for (const query of queries) {
-    const result = await runYtDlpQuery(query, signal);
+    const result = await runYtDlpQuery(query, signal, { expectedDurationSeconds });
     if (result.reason === 'aborted') return { ok: false, reason: 'aborted', attempts };
-    // A 30s "match" is the top search hit, not the song: keep walking the
-    // queries rather than handing the player a clip labelled as full audio.
-    if (result.ok && !isPreviewLength(result.resolved.durationSeconds)) {
+    if (result.ok) {
       return { ok: true, resolved: { ...result.resolved, query }, attempts };
     }
-    attempts.push(`yt-dlp:${query}:${result.ok ? 'preview-length' : result.reason}`);
+    attempts.push(`yt-dlp:${query}:${result.reason}`);
     lastFailure = result;
   }
 
@@ -377,7 +572,7 @@ async function resolveViaInvidiousInstance(base, wanted) {
     const details = outcome.value;
     const formats = (details.adaptiveFormats || []).filter(format => String(format.type || '').startsWith('audio'));
     const best = formats.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
-    if (best?.url && !isPreviewLength(details.lengthSeconds)) {
+    if (best?.url && !isPreviewLength(details.lengthSeconds, wanted.durationSeconds)) {
       return {
         audioUrl: best.url,
         provider: `invidious:${base.replace(/^https?:\/\//, '')}`,
@@ -424,7 +619,7 @@ async function resolveViaPipedInstance(base, wanted) {
 
     const streams = outcome.value;
     const audioStreams = (streams.audioStreams || []).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-    const playable = !isPreviewLength(streams.duration);
+    const playable = !isPreviewLength(streams.duration, wanted.durationSeconds);
     if (audioStreams[0]?.url && playable) {
       return {
         audioUrl: audioStreams[0].url,
@@ -520,6 +715,8 @@ module.exports = {
   sanitizeTitleForSearch,
   buildSearchQueries,
   isPreviewLength,
+  pickBestAudioUrl,
+  waitForStreamReady,
   raceInstances,
   instanceBlocked,
   recordInstanceFailure,
@@ -612,6 +809,57 @@ if (require.main === module) {
     );
     assert.strictEqual(abortedResolve.ok, false);
     assert.strictEqual(abortedResolve.reason, 'aborted');
+
+    // pickBestAudioUrl rejects mhtml storyboards and HLS manifests, preferring direct audio-only.
+    assert.strictEqual(
+      pickBestAudioUrl({
+        formats: [
+          { url: 'https://i.ytimg.com/sb/s.mhtml', ext: 'mhtml', protocol: 'mhtml', acodec: 'none', abr: 999 },
+          { url: 'https://manifest.googlevideo.com/index.m3u8', ext: 'mp4', protocol: 'm3u8_native', acodec: 'mp4a.40.2', vcodec: 'none', abr: 256 },
+          { url: 'https://rr1.googlevideo.com/v?itag=18', ext: 'mp4', protocol: 'https', acodec: 'mp4a.40.2', vcodec: 'avc1.42001E', tbr: 500 },
+          { url: 'https://rr1.googlevideo.com/v?itag=251', ext: 'webm', protocol: 'https', acodec: 'opus', vcodec: 'none', abr: 130 }
+        ]
+      }),
+      'https://rr1.googlevideo.com/v?itag=251'
+    );
+
+    // waitForStreamReady recovers when a stream flips from 403 (ad gate) to 206.
+    {
+      let calls = 0;
+      const ready = await waitForStreamReady('https://rr1.googlevideo.com/test', {
+        delaysMs: [10, 10],
+        probeFn: async () => {
+          calls += 1;
+          return calls < 3 ? { status: 403, contentType: 'text/plain' } : { status: 206, contentType: 'audio/webm' };
+        }
+      });
+      assert.strictEqual(ready.ok, true);
+      assert.strictEqual(calls, 3);
+    }
+
+    // Persistent 403 returns false after exhausting backoff.
+    {
+      const stuck = await waitForStreamReady('https://rr1.googlevideo.com/stuck', {
+        delaysMs: [5, 5],
+        probeFn: async () => ({ status: 403, contentType: 'text/plain' })
+      });
+      assert.strictEqual(stuck.ok, false);
+    }
+
+    // Aborting during backoff exits promptly.
+    {
+      const ctrl = new AbortController();
+      setTimeout(() => ctrl.abort(), 15);
+      const t0 = Date.now();
+      const abortedWait = await waitForStreamReady('https://rr1.googlevideo.com/abort', {
+        signal: ctrl.signal,
+        delaysMs: [500, 500],
+        probeFn: async () => ({ status: 403, contentType: 'text/plain' })
+      });
+      assert.strictEqual(abortedWait.ok, false);
+      assert.strictEqual(abortedWait.aborted, true);
+      assert.ok(Date.now() - t0 < 250, 'waitForStreamReady must abort immediately');
+    }
 
     console.log('streamResolver ok');
   }).catch((error) => {

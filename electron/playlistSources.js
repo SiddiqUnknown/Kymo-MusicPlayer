@@ -102,7 +102,7 @@ function normalizeWebApiTrack(track) {
     title: track.name,
     artist: (track.artists || []).map(a => a?.name).filter(Boolean).join(', ') || 'Unknown Artist',
     album: track.album?.name,
-    duration: Number(track.duration_ms) || 0,
+    duration: Math.round((Number(track.duration_ms) || 0) / 1000),
     // Largest image, not images[0]: the Web API orders those 64px first, which
     // is a blurry square next to the rest of the app.
     cover: (track.album?.images || []).slice().sort((a, b) => (b?.width || 0) - (a?.width || 0))[0]?.url,
@@ -347,7 +347,8 @@ module.exports = {
   extractSpotifyPlaylistId,
   isPlaylistUrl,
   liveStateOf,
-  normalizeVideoEntry
+  normalizeVideoEntry,
+  normalizeWebApiTrack
 };
 
 // Run: node electron/playlistSources.js
@@ -394,6 +395,19 @@ if (require.main === module) {
   assert.strictEqual(recording.requiresFullAudio, true, 'the player resolves the audio on demand');
   assert.strictEqual(recording.audioUrl, undefined, 'no stream URL is baked in');
   assert.strictEqual(normalizeVideoEntry({}), null, 'a video without a title is not a track');
+
+  // Web API track durations arrive in milliseconds and are stored in seconds.
+  const webTrack = normalizeWebApiTrack({
+    id: 'abc123',
+    uri: 'spotify:track:abc123',
+    name: 'Test Song',
+    artists: [{ name: 'Test Artist' }],
+    album: { name: 'Test Album', images: [{ url: 'https://img/64.jpg', width: 64 }, { url: 'https://img/640.jpg', width: 640 }] },
+    duration_ms: 210400,
+    preview_url: null
+  });
+  assert.strictEqual(webTrack.duration, 210, 'duration_ms is converted to whole seconds');
+  assert.strictEqual(webTrack.cover, 'https://img/640.jpg', 'largest album art is picked');
 
   console.log('playlistSources ok');
 }

@@ -4,11 +4,15 @@ import { audioPlayer } from '../services/audioPlayer';
 const TOAST_DURATION_MS = 3200;
 
 const REASON_TEXT = {
-  'playback-failed': 'sources stream tidak bisa diputar',
+  'playback-failed': 'source stream tidak bisa diputar',
   'no-full-length-source': 'versi penuh tidak ditemukan',
   'no-provider-match': 'tidak ada sumber yang cocok',
   'resolve-timeout': 'pencarian terlalu lama',
   'resolver-threw': 'resolver gagal merespons',
+  aborted: 'pencarian stream dibatalkan',
+  'bridge-threw': 'gagal menghubungi pemutar',
+  'bridge-unavailable': 'layanan pemutar tidak tersedia',
+  'yt-dlp-not-installed': 'yt-dlp belum terpasang',
   'no-audio-url': 'tidak ada URL audio'
 };
 

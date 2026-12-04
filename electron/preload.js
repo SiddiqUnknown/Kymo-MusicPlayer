@@ -10,7 +10,10 @@ contextBridge.exposeInMainWorld('siddtifyApi', {
   },
   spotify: {
     fetchTrack: (url) => ipcRenderer.invoke('spotify:fetchTrack', url),
-    fetchPlaylist: (url) => ipcRenderer.invoke('spotify:fetchPlaylist', url)
+    fetchPlaylist: (url) => ipcRenderer.invoke('spotify:fetchPlaylist', url),
+    authStatus: () => ipcRenderer.invoke('spotify:authStatus'),
+    connect: () => ipcRenderer.invoke('spotify:connect'),
+    disconnect: () => ipcRenderer.invoke('spotify:disconnect')
   },
   playlists: {
     load: () => ipcRenderer.invoke('playlists:load'),

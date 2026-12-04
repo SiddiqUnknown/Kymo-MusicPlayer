@@ -1,3 +1,5 @@
+import { isEphemeralStreamUrl, isExpiredStreamUrl } from './streamUrl.js';
+
 // Resolved stream URLs are short-lived CDN links, so the cache is bounded and
 // expires: a stale entry must fall back to a fresh lookup rather than fail.
 const RESOLVED_STREAM_TTL_MS = 30 * 60 * 1000;
@@ -95,6 +97,8 @@ export class AudioPlayerService {
     // already had their turn, and the cycle is only over once every track has
     // had one.
     this.shuffleVisited = new Set();
+    this.loadGeneration = 0;
+    this.wantsPlay = false;
     this.initAudio();
   }
 
@@ -108,6 +112,10 @@ export class AudioPlayerService {
         this.isPlaying = true;
         this.notify('play');
       });
+      this.audio.addEventListener('playing', () => {
+        if (this.currentTrack) this.clearFailures(this.currentTrack);
+        this.consecutiveFailures = 0;
+      });
       this.audio.addEventListener('pause', () => {
         this.isPlaying = false;
         this.notify('pause');
@@ -117,17 +125,24 @@ export class AudioPlayerService {
         // resolver cannot catch it when the provider reported no duration. One
         // retry, then give up on the track rather than loop.
         const seconds = this.audio.duration;
-        if (this.currentTrack?.fullLength && Number.isFinite(seconds) && seconds > 0 && seconds < PREVIEW_MAX_SECONDS && this.canRetry(this.currentTrack)) {
-          this.retryTrack(this.currentTrack, { fromError: true });
+        const expectedDur = Number(this.currentTrack?.metadataDuration);
+        const isKnownShort = Number.isFinite(expectedDur) && expectedDur > 0 && expectedDur < PREVIEW_MAX_SECONDS;
+        if (!this.currentTrack?.offline && this.currentTrack?.fullLength && !isKnownShort && Number.isFinite(seconds) && seconds > 0 && seconds < PREVIEW_MAX_SECONDS && this.canRetry(this.currentTrack)) {
+          this.retryAndResume(this.currentTrack, { fromError: true });
           return;
         }
         this.notify('loadedmetadata');
       });
+      this.audio.addEventListener('durationchange', () => {
+        this.notify('durationchange');
+      });
       this.audio.addEventListener('error', () => {
+        const erroredSrc = this.audio.getAttribute('src');
+        if (!erroredSrc) return;
         // A resolved URL can still 404, expire or be region blocked. Treat it
         // as a failed attempt so the track is retried instead of leaving the
         // player silently stuck on a dead source.
-        this.handleMediaError();
+        this.handleMediaError(erroredSrc);
         this.notify('error');
       });
     }
@@ -148,7 +163,7 @@ export class AudioPlayerService {
     // pending hint is now pointing at a track that may not be in the list any
     // more.
     this.cancelHint();
-    this.queue = tracks;
+    this.queue = Array.isArray(tracks) ? [...tracks] : [];
     this.currentIndex = startIndex;
     // A new queue is a new cycle: nothing in it has been played yet.
     this.shuffleVisited = new Set();
@@ -186,9 +201,15 @@ export class AudioPlayerService {
     const url = this.offlineTracks.get(track?.id);
     if (!url) return false;
 
+    try {
+      this.audio.pause();
+      this.audio.removeAttribute('src');
+      this.audio.load();
+    } catch {
+      // Ignore detach errors on mock or uninitialized media elements.
+    }
+
     const offline = { ...track, audioUrl: url, fullLength: true, previewOnly: false, offline: true };
-    this.clearFailures(track);
-    this.consecutiveFailures = 0;
     this.currentTrack = offline;
     this.audio.src = url;
     this.audio.load();
@@ -198,6 +219,8 @@ export class AudioPlayerService {
 
   needsFullAudio(track) {
     if (!track?.audioUrl) return true;
+    if (isExpiredStreamUrl(track.audioUrl)) return true;
+    if (isEphemeralStreamUrl(track.audioUrl) && track.fullLength !== true) return true;
     if (track.fullLength === true) return false;
     if (track.requiresFullAudio === true) return true;
     return track.previewOnly === true;
@@ -223,6 +246,7 @@ export class AudioPlayerService {
       previewOnly: false,
       resolvedProvider: data.provider,
       matchedTitle: data.matchedTitle,
+      metadataDuration: data.metadataDuration || track.metadataDuration || track.duration,
       resolvedDuration: data.resolvedDuration || track.duration,
       duration: data.resolvedDuration || track.duration
     };
@@ -236,7 +260,7 @@ export class AudioPlayerService {
     return upgraded;
   }
 
-  async resolveWithTimeout(track, { forceRefresh = false } = {}) {
+  async resolveWithTimeout(track, { forceRefresh = false, background = false } = {}) {
     const timeoutMs = this.resolveTimeoutMs;
     let timer;
 
@@ -245,7 +269,7 @@ export class AudioPlayerService {
     });
 
     try {
-      const request = this.streamResolver({ ...track, force: forceRefresh });
+      const request = this.streamResolver({ ...track, force: forceRefresh, background });
       return await Promise.race([request, timeout]);
     } catch (error) {
       console.warn('[AudioPlayer] Full audio resolution failed:', error);
@@ -259,7 +283,7 @@ export class AudioPlayerService {
   // concurrent requests for the same track into one lookup, and never rejects.
   // forceRefresh skips both, which is what a retry needs: the URL that just
   // failed must not be handed back.
-  resolveStream(track, { forceRefresh = false } = {}) {
+  resolveStream(track, { forceRefresh = false, background = false } = {}) {
     const key = trackKey(track);
     if (!forceRefresh) {
       const cached = this.getCachedResolution(track);
@@ -269,7 +293,7 @@ export class AudioPlayerService {
       if (inflight) return inflight;
     }
 
-    const promise = this.resolveWithTimeout(track, { forceRefresh })
+    const promise = this.resolveWithTimeout(track, { forceRefresh, background })
       .then(resolved => {
         if (resolved?.success && resolved.data?.audioUrl) {
           return {
@@ -392,7 +416,7 @@ export class AudioPlayerService {
       // Whatever is already being resolved has the yt-dlp process; adding a
       // second one here is what the one-in-flight rule exists to prevent.
       if (this.resolutionInflight.size > 0) return;
-      this.resolveStream(track).catch(error => {
+      this.resolveStream(track, { background: true }).catch(error => {
         console.warn('[AudioPlayer] Hint failed for:', track.title, error);
       });
     }, HINT_DELAY_MS);
@@ -432,7 +456,7 @@ this.prefetchTimer = setTimeout(() => {
     for (const track of upcoming) {
       if (this.resolutionInflight.size > 0) return;
       // Already-resolved tracks are skipped by resolveStream itself.
-      this.resolveStream(track).catch(error => {
+      this.resolveStream(track, { background: true }).catch(error => {
         console.warn('[AudioPlayer] Prefetch failed for:', track.title, error);
       });
     }
@@ -450,7 +474,18 @@ this.prefetchTimer = setTimeout(() => {
     return (from + offset + this.queue.length) % this.queue.length;
   }
 
+  stopCurrentAudio() {
+    if (!this.audio) return;
+    this.audio.pause();
+    this.audio.removeAttribute('src');
+    this.audio.load();
+    this.isPlaying = false;
+  }
+
   async loadCurrentTrack({ isRetry = false, forceRefresh = false } = {}) {
+    const generation = ++this.loadGeneration;
+    this.cancelPrefetch();
+    this.cancelHint();
     const track = this.queue[this.currentIndex];
     if (!track) return null;
 
@@ -465,12 +500,13 @@ this.prefetchTimer = setTimeout(() => {
 
     // Ahead of the resolver and of any preview URL: a downloaded copy wins, so
     // the track plays from disk whether or not there is a connection.
-    if (this.loadFromOffline(track)) {
+    if (!forceRefresh && this.loadFromOffline(track)) {
       this.schedulePrefetch();
       return this.currentTrack;
     }
 
-    if (!this.needsFullAudio(track) || !this.streamResolver) {
+    const mustResolve = forceRefresh || this.needsFullAudio(track);
+    if (!mustResolve || !this.streamResolver) {
       return this.loadTrack(track);
     }
 
@@ -483,12 +519,13 @@ this.prefetchTimer = setTimeout(() => {
       return loaded;
     }
 
+    this.stopCurrentAudio();
     this.notify('resolving', { track, isRetry });
     this.currentTrack = track;
 
     const resolution = await this.resolveStream(track, { forceRefresh });
 
-    if (trackKey(this.queue[this.currentIndex]) !== requestedKey) return null;
+    if (generation !== this.loadGeneration || trackKey(this.queue[this.currentIndex]) !== requestedKey) return null;
 
     if (resolution.track) {
       this.loadTrack(resolution.track);
@@ -497,7 +534,13 @@ this.prefetchTimer = setTimeout(() => {
       return resolution.track;
     }
 
-    if (!track.audioUrl) {
+    if (resolution.reason === 'aborted') {
+      if (generation !== this.loadGeneration) return null;
+      if (!isRetry && this.canRetry(track)) return this.retryTrack(track);
+    }
+
+    const hasFallbackUrl = Boolean(track.audioUrl) && !isEphemeralStreamUrl(track.audioUrl);
+    if (!hasFallbackUrl) {
       // Nothing to fall back to. Retry once with a fresh lookup before
       // declaring the track unplayable.
       if (!isRetry && this.canRetry(track)) return this.retryTrack(track);
@@ -575,30 +618,53 @@ this.prefetchTimer = setTimeout(() => {
       this.notify('unplayable', { track, reason: 'no-audio-url' });
       return null;
     }
+
+    try {
+      this.audio.pause();
+      this.audio.removeAttribute('src');
+      this.audio.load();
+    } catch {
+      // Ignore detach errors on mock or uninitialized media elements.
+    }
+
     this.currentTrack = track;
-    this.clearFailures(track);
-    this.consecutiveFailures = 0;
     this.audio.src = track.audioUrl;
     this.audio.load();
     this.notify('trackchange', track);
     return track;
   }
 
+  retryAndResume(track, options = {}) {
+    const shouldResume = this.wantsPlay;
+    return this.retryTrack(track, options).then((resolved) => {
+      if (shouldResume && resolved && this.wantsPlay && this.currentTrack === resolved) {
+        this.play();
+      }
+      return resolved;
+    });
+  }
+
   // The stream URL resolved but the media element refused it.
-  handleMediaError() {
+  handleMediaError(erroredSrc = null) {
     const track = this.currentTrack;
     if (!track) return;
-    this.retryTrack(track, { fromError: true });
+    if (erroredSrc && track.audioUrl && erroredSrc !== track.audioUrl) return;
+    this.resolvedStreams.delete(trackKey(track));
+    this.retryAndResume(track, { fromError: true });
   }
 
   play() {
     // Nothing is queued until the user picks a track; pressing play on an idle
     // player should do nothing rather than ask the element to play no source.
     if (!this.audio || !this.currentTrack) return;
-    this.audio.play().catch(e => console.error('Play failed:', e));
+    this.wantsPlay = true;
+    this.audio.play().catch(e => {
+      if (e?.name !== 'AbortError') console.error('Play failed:', e);
+    });
   }
 
   pause() {
+    this.wantsPlay = false;
     if (this.audio) this.audio.pause();
   }
 
@@ -788,6 +854,11 @@ this.prefetchTimer = setTimeout(() => {
       return;
     }
 
+    if (this.upNext.length > 0) {
+      this.next();
+      return;
+    }
+
     // Every track has had its turn: the cycle is over. With repeat off that
     // ends the queue - the shuffle used to keep wrapping round the same order
     // for ever, so "repeat off" meant nothing while it was on. With repeat
@@ -814,10 +885,11 @@ this.prefetchTimer = setTimeout(() => {
   // song itself, so callers pass the list they want to keep playing through.
   playSong(song, queue = null) {
     if (!song) return Promise.resolve(null);
+    this.wantsPlay = true;
     const list = Array.isArray(queue) && queue.length > 0 ? queue : [song];
     const index = list.findIndex(s => s?.id === song.id);
     return this.setQueue(list, index === -1 ? 0 : index).then(track => {
-      if (track) this.play();
+      if (track && this.wantsPlay) this.play();
       return track;
     });
   }

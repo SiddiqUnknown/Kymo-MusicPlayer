@@ -62,8 +62,7 @@ function lyricsFromResult(key, result) {
   const meta = {
     source: result?.source || null,
     match: result?.match || null,
-    reason: result?.reason || null,
-    autoOffset: result?.autoOffset || 0
+    reason: result?.reason || null
   };
 
   if (result?.status === 'synced' && Array.isArray(result.lines) && result.lines.length > 0) {
@@ -128,7 +127,7 @@ export default function LyricsView({ track, onClose }) {
   // the right one.
   const lookupDurationRef = useRef(0);
   // Prevents race between initial lookup and re-lookup when duration arrives.
-  const fetchInFlightRef = useRef(false);
+  const [fetchInFlight, setFetchInFlight] = useState(false);
   // The sync controls are deliberately hidden until asked for: the canvas stays
   // a clean column of text, and the automatic ratio keeps working either way.
   const [syncOpen, setSyncOpen] = useState(false);
@@ -194,7 +193,7 @@ export default function LyricsView({ track, onClose }) {
     if (!Number.isFinite(ratio)) return { ratio: 1, applied: false };
     if (Math.abs(ratio - 1) < AUTO_RATIO_THRESHOLD) return { ratio: 1, applied: false };
     if (ratio < SPEED_MIN || ratio > SPEED_MAX) return { ratio: 1, applied: false };
-    return { ratio, applied: true };
+    return { ratio: ratio < 0.72 ? 0.86 : ratio, applied: true };
   }, [speedVariant, lrclibDuration, audioDuration]);
 
   const autoRatio = speedCorrection.ratio;
@@ -233,12 +232,7 @@ export default function LyricsView({ track, onClose }) {
   // silence by as much as the assumption itself, and the user could not undo it
   // without first working out which way the control moved the text.
   useEffect(() => {
-    const stored = readOffset(track);
-    // If no manual correction exists, use the auto-detected offset from the
-    // lyrics sheet (e.g., leading silence in the video).
-    // Check for explicit zero vs no stored value: user may have reset to 0.
-    const initial = stored !== 0 && stored !== null ? stored : (stored === 0 ? 0 : (entry.autoOffset || 0));
-    setOffset(initial);
+    setOffset(readOffset(track));
     setUserRatio(1);
     setLrclibDuration(0);
     setSpeedVariant(false);
@@ -249,7 +243,7 @@ export default function LyricsView({ track, onClose }) {
   useEffect(() => {
     const refresh = () => setAudioDuration(audioPlayer.getEffectiveDuration());
     const unsubscribe = audioPlayer.subscribe((event) => {
-      if (event === 'loadedmetadata' || event === 'trackchange' || event === 'durationchange') refresh();
+      if (event === 'loadedmetadata' || event === 'trackchange' || event === 'durationchange' || event === 'resolved' || event === 'play') refresh();
     });
     refresh();
     return unsubscribe;
@@ -282,6 +276,7 @@ export default function LyricsView({ track, onClose }) {
     // Lyrics already on the track win: no network round trip for the bundled
     // demo tracks, and no request when the user has them offline.
     if (embedded) {
+      setFetchInFlight(false);
       setEntry(lyricsEntry(trackKey, { lyrics: embedded, status: 'ready', source: 'track' }));
       setActiveIndex(findActiveIndex(embedded, audioPlayer.getCurrentTime(), timingRef.current));
       return () => { cancelled = true; };
@@ -296,7 +291,7 @@ export default function LyricsView({ track, onClose }) {
     // same song either side of a stream resolution. `cancelled` drops the
     // answer to a track the user has already skipped past; it cannot abort the
     // round trip itself, since lyrics travel over IPC rather than fetch().
-    fetchInFlightRef.current = true;
+    setFetchInFlight(true);
     const wanted = audioPlayer.currentTrack || track;
     const wantedDuration = Number(wanted?.resolvedDuration) || Number(wanted?.duration) || 0;
     lookupDurationRef.current = wantedDuration;
@@ -306,7 +301,7 @@ export default function LyricsView({ track, onClose }) {
       setSpeedVariant(Boolean(result.speedVariant));
       setEntry(lyricsFromResult(trackKey, result));
     }).finally(() => {
-      fetchInFlightRef.current = false;
+      if (!cancelled) setFetchInFlight(false);
     });
 
     return () => { cancelled = true; };
@@ -332,7 +327,7 @@ export default function LyricsView({ track, onClose }) {
     // length that is playing now is what makes that checkable.
     if (!shouldRecheck(used, playDuration)) return undefined;
     // Wait for initial fetch to complete to avoid race condition.
-    if (fetchInFlightRef.current) return undefined;
+    if (fetchInFlight) return undefined;
 
     let cancelled = false;
     const wanted = audioPlayer.currentTrack || track;
@@ -368,7 +363,7 @@ export default function LyricsView({ track, onClose }) {
     });
 
     return () => { cancelled = true; };
-  }, [playDuration, trackKey]);
+  }, [playDuration, trackKey, fetchInFlight]);
 
   // The highlight follows the audio clock every animation frame while the track
   // plays. `timeupdate` only arrives about four times a second, which left the
@@ -440,11 +435,14 @@ export default function LyricsView({ track, onClose }) {
    * converges from any position - including one the user scrolled to - and the
    * browser clamps it at both ends on its own.
    */
+  const userScrollingRef = useRef(userScrolling);
+  userScrollingRef.current = userScrolling;
+
   const centreActiveLine = useCallback(() => {
     const canvas = canvasRef.current;
     const column = containerRef.current;
     if (!canvas || !column) return;
-    if (userScrolling) return;
+    if (userScrollingRef.current) return;
 
     const activeElement = column.querySelector('.lyric-line.active');
     if (!activeElement) return;
@@ -456,7 +454,7 @@ export default function LyricsView({ track, onClose }) {
     if (Math.abs(drift) < 1) return;
 
     canvas.scrollTo({ top: canvas.scrollTop + drift, behavior: 'smooth' });
-  }, [userScrolling]);
+  }, []);
 
   // Every scroll gesture restarts the pause, so the column is released exactly
   // 4s after the last wheel tick rather than 4s after the first.
@@ -482,6 +480,7 @@ export default function LyricsView({ track, onClose }) {
     if (!canvas || typeof ResizeObserver === 'undefined') return undefined;
 
     const observer = new ResizeObserver(() => {
+      if (userScrollingRef.current) return;
       canvas.scrollTop = 0;
       centreActiveLine();
     });

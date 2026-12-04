@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ExternalLink, Heart, ListMusic, Mic2, Music, Pause, Play, Repeat, Shuffle, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronDown, ExternalLink, Heart, ListMusic, Mic2, Music, Pause, Play, Repeat, Shuffle, SkipBack, SkipForward, Volume2, VolumeX } from 'lucide-react';
 import { audioPlayer } from '../services/audioPlayer';
 import { formatTime } from '../services/formatTime';
 
@@ -16,6 +16,45 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
   const [repeat, setRepeat] = useState(audioPlayer.repeat);
   const [streamState, setStreamState] = useState({ resolving: false, provider: null, reason: null });
   const [queueCount, setQueueCount] = useState(() => audioPlayer.getUpNext().length);
+  const [isMobile, setIsMobile] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 768px)').matches
+      : false
+  ));
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const touchStartRef = useRef(null);
+
+  useEffect(() => {
+    if (!mobileExpanded) {
+      touchStartRef.current = null;
+      return undefined;
+    }
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setMobileExpanded(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileExpanded]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mql = window.matchMedia('(max-width: 768px)');
+    const handleChange = (event) => {
+      setIsMobile(event.matches);
+      if (!event.matches) setMobileExpanded(false);
+    };
+    setIsMobile(mql.matches);
+    if (!mql.matches) setMobileExpanded(false);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handleChange);
+      return () => mql.removeEventListener('change', handleChange);
+    }
+    if (typeof mql.addListener === 'function') {
+      mql.addListener(handleChange);
+      return () => mql.removeListener(handleChange);
+    }
+    return undefined;
+  }, []);
 
   useEffect(() => {
     const unsubscribe = audioPlayer.subscribe((event, payload) => {
@@ -52,6 +91,8 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
           break;
         case 'resolving':
           setCurrentTrack((previous) => payload?.track || previous);
+          setCurrentTime(0);
+          setDuration(Number(payload?.track?.duration) || 0);
           setStreamState({ resolving: true, provider: null, reason: null });
           break;
         case 'resolved':
@@ -99,6 +140,82 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
     if (currentTrack?.sourcePageUrl) onOpenExternal(currentTrack.sourcePageUrl);
   }, [currentTrack, onOpenExternal]);
 
+  const handleCloseSheet = useCallback(() => setMobileExpanded(false), []);
+
+  const handleTrackClick = useCallback(() => {
+    const matchesMobile = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 768px)').matches
+      : false;
+    if (matchesMobile && !mobileExpanded) {
+      setMobileExpanded(true);
+    }
+  }, [mobileExpanded]);
+
+  const handleQueueTrigger = useCallback(() => {
+    setMobileExpanded(false);
+    onToggleQueue();
+  }, [onToggleQueue]);
+
+  const handleLyricsTrigger = useCallback(() => {
+    setMobileExpanded(false);
+    onToggleLyrics();
+  }, [onToggleLyrics]);
+
+  const handleSheetTouchStart = useCallback((event) => {
+    if (
+      !mobileExpanded
+      || !event.touches
+      || event.touches.length !== 1
+      || event.target.closest?.('button:not(.player-bar-track-trigger)')
+    ) {
+      touchStartRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    touchStartRef.current = {
+      id: touch.identifier,
+      x: touch.clientX,
+      y: touch.clientY,
+      scrollTop: event.currentTarget.closest('.player-bar')?.scrollTop || 0
+    };
+  }, [mobileExpanded]);
+
+  const handleSheetTouchCancel = useCallback(() => {
+    touchStartRef.current = null;
+  }, []);
+
+  const handleSheetHeaderTouchEnd = useCallback((event) => {
+    if (!mobileExpanded || !touchStartRef.current) return;
+    const start = touchStartRef.current;
+    const touch = Array.from(event.changedTouches || []).find((t) => t.identifier === start.id);
+    if (!touch) return;
+    touchStartRef.current = null;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const currentScrollTop = event.currentTarget.closest('.player-bar')?.scrollTop || 0;
+    if (start.scrollTop <= 0 && currentScrollTop <= 0 && dy > 70 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+      setMobileExpanded(false);
+    }
+  }, [mobileExpanded]);
+
+  const handleTrackTouchEnd = useCallback((event) => {
+    if (!mobileExpanded || !touchStartRef.current) return;
+    const start = touchStartRef.current;
+    const touch = Array.from(event.changedTouches || []).find((t) => t.identifier === start.id);
+    if (!touch) return;
+    touchStartRef.current = null;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const currentScrollTop = event.currentTarget.closest('.player-bar')?.scrollTop || 0;
+    if (start.scrollTop <= 0 && currentScrollTop <= 0 && dy > 70 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+      setMobileExpanded(false);
+    } else if (dx < -60 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      handleNext();
+    } else if (dx > 60 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      handlePrev();
+    }
+  }, [mobileExpanded, handleNext, handlePrev]);
+
   const seekMax = duration || currentTime || 1;
   // Drives the played/unplayed split of the seek track. A custom property
   // rather than an inline background: the gradient lives on
@@ -112,24 +229,92 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
   const isMuted = volume === 0;
 
   return (
-    <div className="glass player-bar">
-      {/* Left: Track Info */}
-      <div className="player-bar-track">
-        {currentTrack?.cover ? (
-          <img src={currentTrack.cover} alt="" className="player-bar-cover" />
-        ) : (
-          <div className="player-bar-cover player-bar-cover-empty">
-            <Music size={22} color="var(--text-muted)" />
-          </div>
-        )}
-        <div className="player-bar-track-text">
-          <span className="player-bar-title">{hasTrack ? currentTrack.title : 'Nothing playing'}</span>
-          <span className="player-bar-artist">{hasTrack ? currentTrack.artist : 'Pick a track to start'}</span>
+    <div
+      className={`glass player-bar${isPlaying ? ' is-playing' : ' is-paused'}${mobileExpanded ? ' is-mobile-expanded' : ''}`}
+      role={mobileExpanded ? 'dialog' : undefined}
+      aria-modal={mobileExpanded ? 'true' : undefined}
+      aria-label={mobileExpanded ? 'Now Playing' : undefined}
+    >
+      <div className="player-bar-sheet-bg" aria-hidden="true">
+        {currentTrack?.cover && <img src={currentTrack.cover} alt="" className="player-bar-sheet-bg-img" />}
+        <div className="player-bar-sheet-bg-tint" />
+      </div>
+
+      <div
+        className="player-bar-mini-progress"
+        style={{ '--progress': `${progressPercent}%` }}
+        aria-hidden="true"
+      />
+
+      <div
+        className="player-bar-sheet-header"
+        onTouchStart={handleSheetTouchStart}
+        onTouchEnd={handleSheetHeaderTouchEnd}
+        onTouchCancel={handleSheetTouchCancel}
+      >
+        <span className="player-bar-sheet-handle" aria-hidden="true" />
+        <div className="player-bar-sheet-bar">
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={handleCloseSheet}
+            aria-label="Close player"
+          >
+            <ChevronDown size={22} />
+          </button>
+          <span className="player-bar-sheet-eyebrow">Now Playing</span>
+          <button
+            type="button"
+            className="btn-icon player-bar-sheet-queue"
+            onClick={handleQueueTrigger}
+            aria-label={`Up Next (${queueCount} track${queueCount === 1 ? '' : 's'})`}
+          >
+            <ListMusic size={18} />
+            {queueCount > 0 && (
+              <span className="player-bar-sheet-badge">{queueCount}</span>
+            )}
+          </button>
         </div>
+      </div>
+
+      {/* Left: Track Info */}
+      <div
+        className="player-bar-track"
+        onTouchStart={handleSheetTouchStart}
+        onTouchEnd={handleTrackTouchEnd}
+        onTouchCancel={handleSheetTouchCancel}
+      >
+        <button
+          type="button"
+          className="player-bar-track-trigger"
+          onClick={handleTrackClick}
+          onMouseDown={(event) => {
+            if (!isMobile || mobileExpanded) event.preventDefault();
+          }}
+          tabIndex={isMobile && !mobileExpanded ? 0 : -1}
+          aria-label="Expand Now Playing"
+          aria-expanded={mobileExpanded}
+        >
+          {currentTrack?.cover ? (
+            <img src={currentTrack.cover} alt="" className="player-bar-cover" />
+          ) : (
+            <div className="player-bar-cover player-bar-cover-empty">
+              <Music size={22} color="var(--text-muted)" />
+            </div>
+          )}
+          <div className="player-bar-track-text">
+            <span className="player-bar-title">{hasTrack ? currentTrack.title : 'Nothing playing'}</span>
+            <span className="player-bar-artist">{hasTrack ? currentTrack.artist : 'Pick a track to start'}</span>
+          </div>
+        </button>
         <div className="player-bar-track-actions">
           <button
+            type="button"
             className={`btn-icon btn-icon-sm${isLiked ? ' active' : ''}`}
-            onClick={handleToggleLiked}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleToggleLiked();
+            }}
             disabled={!hasTrack}
             aria-pressed={isLiked}
             aria-label={isLiked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
@@ -138,13 +323,28 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
             <Heart size={16} fill={isLiked ? 'currentColor' : 'none'} />
           </button>
           <button
-            className="btn-icon btn-icon-sm"
-            onClick={handleOpenExternal}
+            type="button"
+            className="btn-icon btn-icon-sm player-bar-external"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOpenExternal();
+            }}
             disabled={!currentTrack?.sourcePageUrl}
             aria-label="Open source page in browser"
             title={currentTrack?.sourcePageUrl ? 'Open source page in browser' : 'No source page for this track'}
           >
             <ExternalLink size={15} />
+          </button>
+          <button
+            type="button"
+            className="btn-play player-bar-mini-play"
+            onClick={(e) => {
+              e.stopPropagation();
+              handlePlayToggle();
+            }}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+          >
+            {isPlaying ? <Pause size={18} color="#000" /> : <Play size={18} color="#000" style={{ marginLeft: '2px' }} />}
           </button>
         </div>
       </div>
@@ -202,11 +402,12 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
       <div className="player-bar-actions">
         <button
           className="btn-glass"
-          onClick={onToggleQueue}
+          onClick={handleQueueTrigger}
           title={`Up Next (${queueCount} track${queueCount === 1 ? '' : 's'})`}
           style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', position: 'relative' }}
         >
           <ListMusic size={16} color="var(--text-muted)" />
+          <span className="player-bar-queue-label">Up Next</span>
           {queueCount > 0 && (
             <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#1db954', minWidth: '16px' }}>{queueCount}</span>
           )}
@@ -214,7 +415,7 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
 
         <button
           className={`btn-glass ${showLyrics ? 'active' : ''}`}
-          onClick={onToggleLyrics}
+          onClick={handleLyricsTrigger}
           disabled={!hasTrack}
           title={hasTrack ? undefined : 'Play a track to see its lyrics'}
           style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', background: showLyrics ? 'rgba(29, 185, 84, 0.2)' : undefined, borderColor: showLyrics ? '#1db954' : undefined }}

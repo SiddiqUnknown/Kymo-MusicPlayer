@@ -1,3 +1,6 @@
+import { extractSpotifyPlaylistId } from './playlistParser.mjs';
+import { sanitizeTrackForStorage } from './streamUrl.js';
+
 // Library mutation rules, kept pure so they can be exercised without React.
 //
 // Liked Songs is an ordinary playlist in the model rather than separate state:
@@ -71,27 +74,28 @@ export function playlistCover(playlist) {
 export function addSongToPlaylist(playlists, playlistId, song) {
   if (!song?.id) return { playlists, added: false, playlist: null };
 
+  const cleanSong = sanitizeTrackForStorage(song);
   const existing = playlists.find((playlist) => playlist.id === playlistId);
 
   if (!existing) {
     const created = {
       ...(playlistId === LIKED_SONGS_ID ? LIKED_SONGS : {}),
       id: playlistId,
-      songs: [song]
+      songs: [cleanSong]
     };
     return { playlists: [...playlists, created], added: true, playlist: created };
   }
 
-  if (containsSong(existing, song)) {
+  if (containsSong(existing, cleanSong)) {
     return { playlists, added: false, playlist: existing };
   }
 
-  const songs = [...(existing.songs || []), song];
+  const songs = [...(existing.songs || []), cleanSong];
   const updated = {
     ...existing,
     songs,
     // A playlist with no art of its own adopts the first song added to it.
-    cover: playlistCover(existing) || song.cover
+    cover: playlistCover(existing) || cleanSong.cover
   };
   return {
     playlists: playlists.map((playlist) => (playlist.id === playlistId ? updated : playlist)),
@@ -173,10 +177,48 @@ export function updatePlaylist(playlists, playlistId, { name, description } = {}
 /**
  * Finds an already-imported playlist by the URL it came from. Imported playlists
  * carry `sourceUrl`, so re-importing the same link is detectable instead of
- * silently appending a second copy.
+ * silently appending a second copy. Matches Spotify playlist IDs across query
+ * parameter differences (e.g. changing `?si=...` share tokens).
  */
 export function findPlaylistBySourceUrl(playlists, sourceUrl) {
   const needle = String(sourceUrl || '').trim();
   if (!needle) return null;
-  return playlists.find((playlist) => playlist?.sourceUrl === needle) || null;
+
+  const exact = playlists.find((playlist) => playlist?.sourceUrl === needle);
+  if (exact) return exact;
+
+  const spotifyId = extractSpotifyPlaylistId(needle);
+  if (spotifyId) {
+    return playlists.find((playlist) => extractSpotifyPlaylistId(playlist?.sourceUrl) === spotifyId) || null;
+  }
+
+  return null;
+}
+
+/**
+ * Replaces an imported playlist's tracks and source metadata in place while
+ * keeping its local id and creation timestamp intact.
+ */
+export function refreshImportedPlaylist(playlists, playlistId, importedData, sourceUrl) {
+  let updatedPlaylist = null;
+  const next = playlists.map((playlist) => {
+    if (playlist?.id !== playlistId) return playlist;
+    updatedPlaylist = {
+      ...playlist,
+      name: importedData.name || playlist.name,
+      owner: importedData.owner ?? playlist.owner,
+      cover: importedData.cover || playlist.cover,
+      description: importedData.description || playlist.description,
+      songs: importedData.songs,
+      trackTotal: importedData.trackTotal ?? null,
+      tracksTruncated: importedData.tracksTruncated === true,
+      sourceTrackLimit: importedData.sourceTrackLimit ?? null,
+      source: importedData.source || playlist.source,
+      sourceUrl: importedData.sourceUrl || sourceUrl || playlist.sourceUrl,
+      importedVia: importedData.via || playlist.importedVia
+    };
+    return updatedPlaylist;
+  });
+
+  return { playlists: next, playlist: updatedPlaylist };
 }

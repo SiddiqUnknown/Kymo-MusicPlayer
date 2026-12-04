@@ -16,3 +16,6 @@ Thumbs.db
 *.m4a
 scratch/
 src-tauri/target/
+src-tauri/.cargo/config.toml
+.cargo/config.toml
+graphify-out/

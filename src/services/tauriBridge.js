@@ -21,7 +21,10 @@ export function setupTauriBridge() {
     },
     spotify: {
       fetchTrack: (url) => invoke('spotify_fetch_track', { url }),
-      fetchPlaylist: (url) => invoke('spotify_fetch_playlist', { url })
+      fetchPlaylist: (url) => invoke('spotify_fetch_playlist', { url }),
+      authStatus: () => invoke('spotify_auth_status'),
+      connect: () => invoke('spotify_connect'),
+      disconnect: () => invoke('spotify_disconnect')
     },
     playlists: {
       load: () => invoke('playlists_load'),
@@ -29,7 +32,10 @@ export function setupTauriBridge() {
     },
     listenHistory: {
       load: () => invoke('listen_history_load'),
-      save: (payload) => invoke('listen_history_save', { payload })
+      save: (plays, played) => {
+        const payload = Array.isArray(plays) ? { plays, played } : plays;
+        return invoke('listen_history_save', { payload });
+      }
     },
     stream: {
       resolveFullAudio: (track) => invoke('stream_resolve_full_audio', { track })
@@ -48,21 +54,24 @@ export function setupTauriBridge() {
     },
     offline: {
       load: () => invoke('offline_load'),
-      download: (payload) => invoke('offline_download', { payload }),
-      delete: (payload) => invoke('offline_delete', { payload }),
+      download: (tracks) => invoke('offline_download', { payload: Array.isArray(tracks) ? { tracks } : tracks }),
+      delete: (ids) => invoke('offline_delete', { payload: Array.isArray(ids) ? { ids } : ids }),
       onProgress: (callback) => {
+        let disposed = false;
         let unlisten = null;
         listen('offline:progress', (event) => {
           if (typeof callback === 'function') {
             callback(event.payload);
           }
         }).then((fn) => {
-          unlisten = fn;
+          if (disposed) fn();
+          else unlisten = fn;
         }).catch((err) => {
           console.warn('[TauriBridge] Failed to listen to offline:progress:', err);
         });
 
         return () => {
+          disposed = true;
           if (unlisten) unlisten();
         };
       }

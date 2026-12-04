@@ -17,19 +17,19 @@ export default function TrackMenu({ anchor, track, canRemove, isOffline, onAddTo
   const ref = useRef(null);
 
   useEffect(() => {
-    const onMouseDown = (event) => {
+    const onPointerDown = (event) => {
       // The trigger owns its own open/close toggle, which runs on click, so
       // closing here first would immediately re-open it.
-      if (event.target.closest?.('.song-menu-trigger')) return;
+      if (event.target.closest?.('.song-menu-trigger, .song-menu-backdrop')) return;
       if (!ref.current?.contains(event.target)) onClose();
     };
     const onKeyDown = (event) => {
       if (event.key === 'Escape') onClose();
     };
-    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [onClose]);
@@ -37,8 +37,7 @@ export default function TrackMenu({ anchor, track, canRemove, isOffline, onAddTo
   useLayoutEffect(() => {
     if (!anchor || !ref.current) return;
     const height = ref.current.getBoundingClientRect().height;
-    if (anchor.bottom + height + GAP <= window.innerHeight) return;
-    setFlipped(true);
+    setFlipped(anchor.bottom + height + GAP > window.innerHeight);
   }, [anchor]);
 
   if (!anchor) return null;
@@ -57,38 +56,48 @@ export default function TrackMenu({ anchor, track, canRemove, isOffline, onAddTo
   };
 
   const content = (
-    <div className="song-menu" role="menu" aria-label={`Options for ${track.title}`} ref={ref} style={style}>
-      <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onAddToQueue(track))}>
-        <span className="song-menu-icon"><ListEnd size={16} /></span>
-        <span className="song-menu-name">Add to queue</span>
-      </button>
-      <button className="song-menu-item" role="menuitem" onClick={() => onOpenPlaylistPicker(track, anchor)}>
-        <span className="song-menu-icon"><ListPlus size={16} /></span>
-        <span className="song-menu-name">Add to playlist&hellip;</span>
-      </button>
-      {!isOffline && onDownload && (
-        <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onDownload(track))}>
-          <span className="song-menu-icon"><Download size={16} /></span>
-          <span className="song-menu-name">Download for offline</span>
+    <>
+      <div
+        className="song-menu-backdrop"
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+        aria-hidden="true"
+      />
+      <div className="song-menu" role="menu" aria-label={`Options for ${track.title}`} ref={ref} style={style}>
+        <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onAddToQueue(track))}>
+          <span className="song-menu-icon"><ListEnd size={16} /></span>
+          <span className="song-menu-name">Add to queue</span>
         </button>
-      )}
-      {isOffline && onRemoveDownload && (
-        <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onRemoveDownload(track))}>
-          <span className="song-menu-icon"><Trash2 size={16} /></span>
-          <span className="song-menu-name">Remove download</span>
+        <button className="song-menu-item" role="menuitem" onClick={() => onOpenPlaylistPicker(track, anchor)}>
+          <span className="song-menu-icon"><ListPlus size={16} /></span>
+          <span className="song-menu-name">Add to playlist&hellip;</span>
         </button>
-      )}
-      {canRemove && (
-        <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onRemove(track))}>
-          <span className="song-menu-icon"><Trash2 size={16} /></span>
-          <span className="song-menu-name">Remove from this playlist</span>
+        {!isOffline && onDownload && (
+          <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onDownload(track))}>
+            <span className="song-menu-icon"><Download size={16} /></span>
+            <span className="song-menu-name">Download for offline</span>
+          </button>
+        )}
+        {isOffline && onRemoveDownload && (
+          <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onRemoveDownload(track))}>
+            <span className="song-menu-icon"><Trash2 size={16} /></span>
+            <span className="song-menu-name">Remove download</span>
+          </button>
+        )}
+        {canRemove && (
+          <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onRemove(track))}>
+            <span className="song-menu-icon"><Trash2 size={16} /></span>
+            <span className="song-menu-name">Remove from this playlist</span>
+          </button>
+        )}
+        <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onCopyLink(track))}>
+          <span className="song-menu-icon"><Link2 size={16} /></span>
+          <span className="song-menu-name">Copy song link</span>
         </button>
-      )}
-      <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onCopyLink(track))}>
-        <span className="song-menu-icon"><Link2 size={16} /></span>
-        <span className="song-menu-name">Copy song link</span>
-      </button>
-    </div>
+      </div>
+    </>
   );
 
   return createPortal(content, document.body);

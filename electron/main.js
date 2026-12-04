@@ -6,6 +6,12 @@ const { pathToFileURL } = require('node:url');
 const parserModule = import(pathToFileURL(path.join(__dirname, '..', 'src', 'services', 'playlistParser.mjs')).href);
 const { resolveFullAudio } = require('./streamResolver.js');
 const { fetchPlaylistViaSpotifyWebApi, fetchPlaylistViaYtDlp } = require('./playlistSources.js');
+const {
+  connectSpotifyAccount,
+  disconnectSpotifyAccount,
+  fetchPlaylistViaSpotifyWebPlayer,
+  getSpotifyAuthStatus
+} = require('./spotifyWebPlayer.js');
 const { getYtDlpStatusAsync } = require('./ytDlp.js');
 const { searchSongs } = require('./searchService.js');
 const { fetchTrendingMusic } = require('./trendingService.js');
@@ -18,8 +24,17 @@ const { downloadTracks } = require('./offlineService.js');
 const { AUDIO_SCHEME, loadOfflineTracks, serveOfflineAudio, deleteOfflineTracks } = require('./offlineStore.js');
 
 const STREAM_CACHE_TTL_MS = 1000 * 60 * 30;
+const STREAM_CACHE_LIMIT = 50;
 const streamCache = new Map();
 const streamCacheInflight = new Map();
+
+function putStreamCache(key, payload) {
+  streamCache.delete(key);
+  streamCache.set(key, { at: Date.now(), payload });
+  while (streamCache.size > STREAM_CACHE_LIMIT) {
+    streamCache.delete(streamCache.keys().next().value);
+  }
+}
 // The on-disk half of the same cache, loaded once at startup. A read that misses
 // here is a normal miss, not an error, so it is only reported when it fails.
 const streamCacheOnDisk = new Map();
@@ -40,6 +55,19 @@ protocol.registerSchemesAsPrivileged([{
   scheme: AUDIO_SCHEME,
   privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
 }]);
+
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=160 --optimize_for_size --expose-gc');
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-component-update');
+app.commandLine.appendSwitch('disable-domain-reliability');
+app.commandLine.appendSwitch('disable-sync');
+app.commandLine.appendSwitch('disable-speech-api');
+app.commandLine.appendSwitch('disable-extensions');
+app.commandLine.appendSwitch('disable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-low-end-device-mode');
+app.commandLine.appendSwitch('force-gpu-mem-available-mb', '24');
+app.commandLine.appendSwitch('num-raster-threads', '2');
+app.commandLine.appendSwitch('disable-breakpad');
 
 
 const waitForDevServer = (url, timeout = 30000) => {
@@ -79,21 +107,31 @@ const createWindow = async () => {
     minWidth: 940,
     minHeight: 600,
     frame: false,
-    transparent: true,
+    transparent: false,
     titleBarStyle: 'hidden',
     title: 'SiddTify',
-    backgroundMaterial: 'acrylic',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      webSecurity: !isDev
+      webSecurity: !isDev,
+      backgroundThrottling: true
     },
-    backgroundColor: '#00000000',
+    backgroundColor: '#23212c',
     show: false
     // No icon: assets/ does not exist, and naming a missing file only earns a
     // native_image warning on every launch. Electron falls back to its default.
+  });
+
+  mainWindow.on('minimize', () => {
+    if (typeof global.gc === 'function') {
+      try {
+        global.gc();
+      } catch {
+        // Manual GC trigger is best-effort only.
+      }
+    }
   });
 
   mainWindow.once('ready-to-show', () => {
@@ -378,12 +416,16 @@ ipcMain.handle('tools:status', async () => {
   // costs a full yt-dlp startup. Answering it asynchronously keeps that cost
   // off the main process event loop while the window is still coming up.
   try {
-    const ytDlp = await getYtDlpStatusAsync();
+    const [ytDlp, spotifyAuth] = await Promise.all([
+      getYtDlpStatusAsync(),
+      getSpotifyAuthStatus()
+    ]);
     return {
       success: true,
       data: {
         ytDlp,
         spotifyTokenConfigured: Boolean(process.env.SPOTIFY_ACCESS_TOKEN?.trim()),
+        spotifyConnected: Boolean(spotifyAuth?.connected),
         resolvers: {
           invidiousInstances: (process.env.SIDDTIFY_INVIDIOUS_INSTANCES || '').split(',').filter(Boolean).length || null,
           pipedInstances: (process.env.SIDDTIFY_PIPED_INSTANCES || '').split(',').filter(Boolean).length || null
@@ -395,6 +437,12 @@ ipcMain.handle('tools:status', async () => {
     return { success: false, reason: 'tools-threw', message: error.message };
   }
 });
+
+ipcMain.handle('spotify:authStatus', async () => getSpotifyAuthStatus());
+
+ipcMain.handle('spotify:connect', async () => connectSpotifyAccount(mainWindow));
+
+ipcMain.handle('spotify:disconnect', async () => disconnectSpotifyAccount());
 
 // A single Spotify track link, read through the public oEmbed endpoint: no API
 // key, no OAuth, no Web API token. It answers with title, artist and artwork,
@@ -444,6 +492,7 @@ ipcMain.handle('spotify:fetchPlaylist', async (event, url) => {
 
   // 1. Official Spotify Web API with the user's own token: complete tracklist,
   //    no 100-track embed ceiling.
+  let webPlayerReason = null;
   if (playlistId) {
     const webApi = await fetchPlaylistViaSpotifyWebApi(normalized);
     if (webApi.success) {
@@ -451,9 +500,19 @@ ipcMain.handle('spotify:fetchPlaylist', async (event, url) => {
       return { success: true, data: { ...webApi.data, sourceUrl: normalized }, attempts };
     }
     attempts.push(`spotify-web-api:${webApi.reason}`);
+
+    // 2. Spotify Web Player Pathfinder (hidden Chromium session): fetches the
+    //    complete paginated playlist without requiring a developer token.
+    const webPlayer = await fetchPlaylistViaSpotifyWebPlayer(playlistId);
+    if (webPlayer.success) {
+      console.log(`[Spotify] Imported ${webPlayer.data.fetchedTrackCount}/${webPlayer.data.trackTotal ?? '?'} tracks via Web Player`);
+      return { success: true, data: { ...webPlayer.data, sourceUrl: normalized }, attempts };
+    }
+    webPlayerReason = webPlayer.reason;
+    attempts.push(`spotify-web-player:${webPlayer.reason}`);
   }
 
-  // 2. yt-dlp playlist metadata. Supports YouTube/SoundCloud/Bandcamp playlists,
+  // 3. yt-dlp playlist metadata. Supports YouTube/SoundCloud/Bandcamp playlists,
   //    but yt-dlp has no Spotify extractor, so Spotify falls through here.
   const ytdlp = await fetchPlaylistViaYtDlp(normalized);
   if (ytdlp.success) {
@@ -466,7 +525,7 @@ ipcMain.handle('spotify:fetchPlaylist', async (event, url) => {
     return { success: false, reason: 'no-supported-playlist-source', attempts, message: ytdlp.message || null };
   }
 
-  // 3. Public embed page: real metadata but capped at 100 tracks.
+  // 4. Public embed page: real metadata but capped at 100 tracks.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
   const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
@@ -512,7 +571,9 @@ ipcMain.handle('spotify:fetchPlaylist', async (event, url) => {
       if (unavailable) {
         return {
           success: false,
-          reason: 'playlist-unavailable',
+          reason: webPlayerReason === 'spotify-playlist-private-or-unavailable'
+            ? 'spotify-playlist-private-or-unavailable'
+            : 'playlist-unavailable',
           attempts,
           message: `Spotify embed returned ${embedPage.status} (${embedPage.title || 'unknown'})`
         };
@@ -542,6 +603,7 @@ ipcMain.handle('stream:resolveFullAudio', async (event, track) => {
   const artist = typeof track?.artist === 'string' ? track.artist.trim() : '';
   const durationSeconds = Number(track?.duration) || 0;
   const force = track?.force === true;
+  const background = track?.background === true;
   // A track that came from search or a yt-dlp import already names its video;
   // resolve that instead of searching the title again.
   const sourcePageUrl = typeof track?.sourcePageUrl === 'string' ? track.sourcePageUrl.trim() : '';
@@ -574,7 +636,7 @@ ipcMain.handle('stream:resolveFullAudio', async (event, track) => {
         }
       };
       // Lift it into memory so the next ask in this session is a Map hit.
-      streamCache.set(cacheKey, { at: Date.now(), payload });
+      putStreamCache(cacheKey, payload);
       console.log(`[StreamResolver] Reusing stored URL for "${title || sourcePageUrl}"`);
       return { ...payload, cached: true, fromDisk: true };
     }
@@ -593,6 +655,9 @@ ipcMain.handle('stream:resolveFullAudio', async (event, track) => {
   // older request: it starts after the current track, while a click is the
   // newest thing the user asked for.
   if (activeStreamLookup && activeStreamLookup.cacheKey !== cacheKey) {
+    if (background) {
+      return { success: false, reason: 'aborted' };
+    }
     const previous = activeStreamLookup;
     previous.controller.abort();
     // Drop it now rather than waiting for its finally: a request for that same
@@ -619,7 +684,7 @@ ipcMain.handle('stream:resolveFullAudio', async (event, track) => {
           metadataDuration: durationSeconds || null
         }
       };
-      streamCache.set(cacheKey, { at: Date.now(), payload });
+      putStreamCache(cacheKey, payload);
       console.log(`[StreamResolver] Resolved via ${payload.data.provider}: "${payload.data.matchedTitle}"`);
       // Persisted in the background: the player is already unblocked by the
       // in-memory write, and a slow disk must not sit in the way of playback.
@@ -631,6 +696,7 @@ ipcMain.handle('stream:resolveFullAudio', async (event, track) => {
       }).then((saved) => {
         if (!saved.ok) console.warn('[StreamResolver] Could not store the resolved URL:', saved.reason);
       });
+      return payload;
     } else if (outcome.reason === 'aborted') {
       console.log(`[StreamResolver] Cancelled "${title || sourcePageUrl}"`);
     } else {
@@ -641,7 +707,7 @@ ipcMain.handle('stream:resolveFullAudio', async (event, track) => {
     return outcome;
   })();
 
-  const entry = { cacheKey, controller, lookup };
+  const entry = { cacheKey, controller, lookup, background };
   activeStreamLookup = entry;
   streamCacheInflight.set(cacheKey, lookup);
   try {

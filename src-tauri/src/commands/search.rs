@@ -1,4 +1,4 @@
-use crate::services::invidious::{search_invidious, SongResult};
+use crate::services::invidious::{search_all_resilient, SongResult};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -27,7 +27,7 @@ pub async fn search_songs(query: String) -> Result<SearchResponse, String> {
         });
     }
 
-    match search_invidious(trimmed).await {
+    match search_all_resilient(trimmed).await {
         Ok(results) => Ok(SearchResponse {
             success: true,
             reason: None,
