@@ -149,10 +149,53 @@ jobs:
             if [ -n "${ANDROID_SIGNING_KEY:-}" ]; then
               KS_PASS="${ANDROID_SIGNING_KEY%%:*}"
               KEY_B64="${ANDROID_SIGNING_KEY#*:}"
-              printf '%s' "$KEY_B64" | tr -d '\r\n ' | base64 --decode > /tmp/siddtify-release.keystore
+              mkdir -p /tmp/siddtify-sign/newcerts
+              printf '%s' "$KEY_B64" | tr -d '\r\n ' | base64 --decode > /tmp/siddtify-sign/raw.p12
+              # Re-wrap the permanent private key with a deterministic end-entity cert
+              # (CA:FALSE + UTCTime 2025-2049); OpenSSL 3's default CA:TRUE / 2054 cert
+              # is rejected by Android PackageInstaller on some devices.
+              openssl pkcs12 -in /tmp/siddtify-sign/raw.p12 -passin "pass:$KS_PASS" -nocerts -nodes -out /tmp/siddtify-sign/key.pem
+              cat <<'EOF' > /tmp/siddtify-sign/ca.cnf
+          [ca]
+          default_ca = CA_default
+          [CA_default]
+          dir = /tmp/siddtify-sign
+          new_certs_dir = /tmp/siddtify-sign/newcerts
+          database = /tmp/siddtify-sign/index.txt
+          serial = /tmp/siddtify-sign/serial
+          default_md = sha256
+          policy = policy_any
+          x509_extensions = v3_code
+          unique_subject = no
+          [policy_any]
+          commonName = supplied
+          organizationName = optional
+          countryName = optional
+          [req]
+          distinguished_name = dn
+          prompt = no
+          [dn]
+          CN = SiddTify
+          O = SiddTify
+          C = ID
+          [v3_code]
+          basicConstraints = critical,CA:FALSE
+          keyUsage = critical,digitalSignature
+          subjectKeyIdentifier = hash
+          EOF
+              : > /tmp/siddtify-sign/index.txt
+              printf '01\n' > /tmp/siddtify-sign/serial
+              openssl req -new -key /tmp/siddtify-sign/key.pem -config /tmp/siddtify-sign/ca.cnf -out /tmp/siddtify-sign/req.csr
+              openssl ca -selfsign -batch -notext -config /tmp/siddtify-sign/ca.cnf \
+                -keyfile /tmp/siddtify-sign/key.pem -in /tmp/siddtify-sign/req.csr \
+                -startdate 250101000000Z -enddate 491231235959Z \
+                -out /tmp/siddtify-sign/cert.pem
+              openssl pkcs12 -export -inkey /tmp/siddtify-sign/key.pem -in /tmp/siddtify-sign/cert.pem \
+                -name siddtify -out /tmp/siddtify-release.keystore -passout "pass:$KS_PASS"
+              rm -rf /tmp/siddtify-sign
               KEY_ALIAS="siddtify"
               KEY_PASS="$KS_PASS"
-              echo "Signing release APK with repository signing key secret..."
+              echo "Signing release APK with deterministic end-entity cert from repository signing key..."
             elif [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
               printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/siddtify-release.keystore
               KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
