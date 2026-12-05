@@ -106,6 +106,15 @@ function openUrlInBrowser(raw) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { ok: false, reason: 'unsupported-protocol' };
   }
+  if (typeof window !== 'undefined' && typeof window.SiddtifyAndroidMedia?.openUrl === 'function') {
+    try {
+      if (window.SiddtifyAndroidMedia.openUrl(raw)) {
+        return { ok: true };
+      }
+    } catch {
+      // Fall through to window.open if native intent launch fails.
+    }
+  }
   if (typeof window === 'undefined' || typeof window.open !== 'function') {
     return { ok: false, reason: 'bridge-unavailable' };
   }

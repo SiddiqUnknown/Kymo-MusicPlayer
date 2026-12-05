@@ -571,6 +571,7 @@ export const SIDDTIFY_MEDIA_BRIDGE_KT = `package com.siddtify.app
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.webkit.JavascriptInterface
 import androidx.core.content.ContextCompat
 
@@ -634,6 +635,28 @@ class SiddtifyMediaBridge(private val context: Context) {
             appContext.startService(intent)
         } catch (_: Exception) {
             // Service is already stopped.
+        }
+    }
+
+    @JavascriptInterface
+    fun openUrl(url: String?): Boolean {
+        val safeUrl = (url ?: "").trim()
+        if (safeUrl.isEmpty()) return false
+        val uri = try {
+            Uri.parse(safeUrl)
+        } catch (_: Exception) {
+            return false
+        }
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.applicationContext.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 }

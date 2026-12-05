@@ -81,8 +81,11 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Stamp build number for in-app updates
-        run: echo "export const BUILD_NUMBER = ${{ github.run_number }};" > src/services/buildNumber.js
+      - name: Stamp build number & Android version for in-app updates
+        run: |
+          set -euo pipefail
+          echo "export const BUILD_NUMBER = ${{ github.run_number }};" > src/services/buildNumber.js
+          node -e 'const fs=require("fs"),p="src-tauri/tauri.conf.json",c=JSON.parse(fs.readFileSync(p,"utf8"));c.version="1.0."+process.env.GITHUB_RUN_NUMBER;fs.writeFileSync(p,JSON.stringify(c,null,2)+"\n");'
 
       - name: Build renderer bundle
         run: npm run build:renderer
@@ -115,6 +118,7 @@ jobs:
       - name: Build and sign Android APK
         env:
           BUILD_TYPE: ${{ inputs.build_type || 'release' }}
+          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -142,7 +146,14 @@ jobs:
             BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/35.* "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
             "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" /tmp/siddtify-aligned.apk
 
-            if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+            if [ -n "${ANDROID_SIGNING_KEY:-}" ]; then
+              KS_PASS="${ANDROID_SIGNING_KEY%%:*}"
+              KEY_B64="${ANDROID_SIGNING_KEY#*:}"
+              printf '%s' "$KEY_B64" | tr -d '\r\n ' | base64 --decode > /tmp/siddtify-release.keystore
+              KEY_ALIAS="siddtify"
+              KEY_PASS="$KS_PASS"
+              echo "Signing release APK with repository signing key secret..."
+            elif [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
               printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/siddtify-release.keystore
               KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
               KEY_ALIAS="$ANDROID_KEY_ALIAS"
