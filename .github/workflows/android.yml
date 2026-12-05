@@ -106,6 +106,9 @@ jobs:
       - name: Patch AndroidManifest.xml for offline audio & playback permissions
         run: node scripts/patch-android-manifest.mjs
 
+      - name: Patch Android native media session & foreground playback service
+        run: node scripts/patch-android-media.mjs
+
       - name: Build and sign Android APK
         env:
           BUILD_TYPE: ${{ inputs.build_type || 'release' }}

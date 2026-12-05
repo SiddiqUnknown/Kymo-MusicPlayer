@@ -1,3 +1,4 @@
+use crate::services::deezer::fetch_deezer_chart;
 use crate::services::innertube::search_innertube;
 use crate::services::ytdlp::{resolve_ytdlp, run_ytdlp};
 use reqwest::Client;
@@ -315,6 +316,12 @@ pub async fn search_all_resilient(query: &str) -> Result<Vec<SongResult>, String
 }
 
 pub async fn fetch_trending_invidious() -> Result<Vec<SongResult>, String> {
+    if let Ok(chart_hits) = fetch_deezer_chart(16).await {
+        if !chart_hits.is_empty() {
+            return Ok(chart_hits);
+        }
+    }
+
     let client = get_http_client();
 
     for base in INVIDIOUS_INSTANCES {
@@ -347,11 +354,6 @@ pub async fn fetch_trending_invidious() -> Result<Vec<SongResult>, String> {
                 }
             }
         }
-    }
-
-    // Fallback to top hits search via iTunes
-    if let Ok(itunes_hits) = search_itunes("top hits 2026").await {
-        return Ok(itunes_hits);
     }
 
     Err("all-trending-instances-failed".to_string())

@@ -17,11 +17,15 @@ const REQUIRED_PERMISSIONS = [
   'android.permission.INTERNET',
   'android.permission.WAKE_LOCK',
   'android.permission.FOREGROUND_SERVICE',
-  'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'
+  'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+  'android.permission.POST_NOTIFICATIONS'
 ];
 
+const MEDIA_SERVICE_TAG =
+  '<service android:name=".MediaPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />';
+
 export function patchAndroidManifestXml(xml) {
-  if (typeof xml !== 'string' || !xml.includes('<application')) {
+  if (typeof xml !== 'string' || !xml.includes('<application') || !xml.includes('</application>')) {
     throw new Error('Invalid AndroidManifest.xml: missing <application> element');
   }
 
@@ -47,6 +51,13 @@ export function patchAndroidManifestXml(xml) {
     }
     return `<application${attrs} android:usesCleartextTraffic="true">`;
   });
+
+  if (!patched.includes('android:name=".MediaPlaybackService"')) {
+    patched = patched.replace(
+      /([ \t]*)<\/application>/,
+      `$1    ${MEDIA_SERVICE_TAG}\n$1</application>`
+    );
+  }
 
   return patched;
 }

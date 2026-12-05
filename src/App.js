@@ -58,7 +58,7 @@ import {
 } from './services/library';
 import { showToast } from './services/toastService';
 import { clearSearchHistory, readSearchHistory, rememberSearch } from './services/searchHistory';
-import { clearListenHistory, loadListenHistory, recordPlay, recordStarted, topArtists } from './services/listenHistory';
+import { artistKey, clearListenHistory, loadListenHistory, recordPlay, recordStarted, topArtists } from './services/listenHistory';
 
 import { useAddToPlaylistMenu } from './hooks/useAddToPlaylistMenu';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
@@ -671,7 +671,9 @@ useMediaSession(currentTrack);
     [playedEntries]
   );
   const playedKeys = useMemo(
-    () => playedEntries.map((entry) => `${entry.artist}|${entry.title}`),
+    () => playedEntries
+      .filter((entry) => entry.artist || entry.title)
+      .map((entry) => `${entry.artist}|${entry.title}`),
     [playedEntries]
   );
 
@@ -1234,7 +1236,8 @@ const handleSearchKeyDown = useCallback((event) => {
   // recommendations take the length of six searches. The history counts as still
   // in flight until the file has been read, so the list does not change under
   // the user the moment it arrives.
-  const recommendationsPending = recommendationStatus === 'loading' || !historyLoaded;
+  const personalizationReady = historyLoaded && playlistsStatus !== 'loading';
+  const recommendationsPending = recommendationStatus === 'loading' || !personalizationReady;
 
   const homeStatus = showingRecommendations ? 'done' : (recommendationsPending ? 'loading' : trendingStatus);
   // Only ever read while the slot is 'done', so the pending state never has to
@@ -1282,10 +1285,46 @@ return () => { cancelled = true; };
   // Five rather than three, because some of these are channels rather than
   // artists ("Jalão Tetha Sujud", "Find Your Lyrics") and are dropped on the way
   // in. Three candidates could leave one artist standing.
-  const recommendationSeeds = useMemo(
-    () => topArtists(listenedTracks, SEED_ARTIST_COUNT),
-    [listenedTracks]
-  );
+  const recommendationSeeds = useMemo(() => {
+    const isValidSeedArtist = (name) => {
+      const key = artistKey(name);
+      return Boolean(key) && key !== 'unknown artist';
+    };
+
+    const seeds = [];
+    const seen = new Set();
+    const appendCandidates = (candidates) => {
+      for (const candidate of candidates) {
+        if (seeds.length >= SEED_ARTIST_COUNT) break;
+        if (!isValidSeedArtist(candidate?.name)) continue;
+        const key = artistKey(candidate.name);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        seeds.push(candidate);
+      }
+    };
+
+    // Primary: finished listens (30s+), topped up immediately from started tracks
+    // and library/imported playlists so recommendations work right away.
+    appendCandidates(topArtists(listenedTracks, SEED_ARTIST_COUNT * 2));
+    if (seeds.length < SEED_ARTIST_COUNT) {
+      appendCandidates(topArtists(playedEntries, SEED_ARTIST_COUNT * 2));
+    }
+    if (seeds.length < SEED_ARTIST_COUNT) {
+      const librarySongs = [];
+      for (const playlist of playlists) {
+        if (!Array.isArray(playlist?.songs)) continue;
+        for (const song of playlist.songs) {
+          if (isValidSeedArtist(song?.artist)) librarySongs.push(song);
+        }
+      }
+      if (librarySongs.length > 0) {
+        appendCandidates(topArtists(librarySongs, SEED_ARTIST_COUNT * 2));
+      }
+    }
+
+    return seeds;
+  }, [listenedTracks, playedEntries, playlists]);
 
   // Recommendations rebuild when the seeds change, not just once per session:
   // hearing new music should move the feed. The signature is the joined seed
@@ -1296,15 +1335,12 @@ return () => { cancelled = true; };
     .map((seed) => `${seed.name}:${seed.plays}`)
     .join(' ');
 
-  // Nothing to personalise from: the history is empty, so the section is
-  // showing trending rather than picks. The note says so, because the heading
-  // alone leaves it looking like the feed lost its mind. `historyLoaded` is
-  // part of the test: before the file is read the seeds are empty too, and
-  // the note would claim there is no history while it is still on its way.
-  const noPersonalPicks = historyLoaded && recommendationSeeds.length === 0;
+  // Nothing to personalise from: both history and playlists are empty, so the
+  // section shows global trending instead of personal picks.
+  const noPersonalPicks = personalizationReady && recommendationSeeds.length === 0;
 
   useEffect(() => {
-    if (currentView !== 'home') return;
+    if (currentView !== 'home' || !personalizationReady) return;
 
     // No seeds means there is nothing to personalise from: the history was
     // cleared, or there never was one. The slot goes back to the fallback
@@ -1348,7 +1384,7 @@ return () => { cancelled = true; };
     });
 
     return () => { cancelled = true; };
-  }, [currentView, seedSignature]);
+  }, [currentView, personalizationReady, seedSignature]);
 
   const handleClearListenHistory = useCallback(() => {
     // The only destructive action in the app that wiped data without asking.
@@ -1728,17 +1764,23 @@ return () => { cancelled = true; };
                     <div className="home-section-header">
                       <div className="home-section-titles">
                         <span className="home-section-subtitle">
-                          {showingRecommendations ? 'Based on your recent listening' : 'Popular right now'}
+                          {showingRecommendations
+                            ? 'Based on your listening & library'
+                            : noPersonalPicks
+                              ? 'Trending globally'
+                              : 'Popular right now'}
                         </span>
-                        <h2 className="home-section-title">For You</h2>
-                        {recommendationStatus === 'error' ? (
+                        <h2 className="home-section-title">
+                          {!showingRecommendations && noPersonalPicks ? 'Popular Right Now' : 'For You'}
+                        </h2>
+                        {!showingRecommendations && recommendationStatus === 'error' ? (
                           <span className="home-section-subtitle">
                             {RECOMMENDATION_FAILURE_MESSAGES[recommendationError]
                               || RECOMMENDATION_FAILURE_MESSAGES['recommendation-unavailable']}
                           </span>
-                        ) : noPersonalPicks ? (
+                        ) : !showingRecommendations && noPersonalPicks ? (
                           <span className="home-section-subtitle">
-                            {RECOMMENDATION_FAILURE_MESSAGES['no-seeds']}
+                            Play a song or import a playlist to personalize this feed.
                           </span>
                         ) : null}
                       </div>
