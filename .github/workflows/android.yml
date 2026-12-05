@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Build SiddTify Android APK (arm64)
+    name: Build Kymo Android APK (arm64)
     runs-on: ubuntu-latest
 
     steps:
@@ -93,7 +93,7 @@ jobs:
       - name: Initialize Tauri Android project
         run: npx tauri android init --ci
 
-      - name: Generate Android launcher icons from SiddTify logo
+      - name: Generate Android launcher icons from Kymo logo
         run: |
           set -euo pipefail
           npx tauri icon assets/icon-manifest.json
@@ -105,7 +105,7 @@ jobs:
           cat <<'EOF' > "$RES_DIR/values/ic_launcher_background.xml"
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <color name="ic_launcher_background">#101016</color>
+              <color name="ic_launcher_background">#0b0b0b</color>
           </resources>
           EOF
 
@@ -134,7 +134,7 @@ jobs:
               echo "No debug APK found after build!"
               exit 1
             fi
-            cp "$RAW_APK" out/SiddTify-arm64-debug.apk
+            cp "$RAW_APK" out/Kymo-arm64-debug.apk
           else
             npx tauri android build --apk --target aarch64
             RAW_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
@@ -224,10 +224,10 @@ jobs:
               --ks-key-alias "$KEY_ALIAS" \
               --ks-pass "pass:$KS_PASS" \
               --key-pass "pass:$KEY_PASS" \
-              --out out/SiddTify-arm64-release.apk \
+              --out out/Kymo-arm64-release.apk \
               /tmp/siddtify-aligned.apk
 
-            "$BUILD_TOOLS/apksigner" verify --verbose out/SiddTify-arm64-release.apk
+            "$BUILD_TOOLS/apksigner" verify --verbose out/Kymo-arm64-release.apk
             rm -f /tmp/siddtify-release.keystore /tmp/siddtify-aligned.apk
           fi
 
@@ -236,7 +236,7 @@ jobs:
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: siddtify-android-apk
+          name: kymo-android-apk
           path: out/*.apk
           retention-days: 30
 
@@ -246,8 +246,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release create "build-${{ github.run_number }}" out/SiddTify-arm64-release.apk \
+          gh release create "build-${{ github.run_number }}" out/Kymo-arm64-release.apk \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "SiddTify build ${{ github.run_number }}" \
+            --title "Kymo build ${{ github.run_number }}" \
             --notes "Automated Android build ${{ github.run_number }} (${GITHUB_SHA::7})."

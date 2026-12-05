@@ -63,11 +63,11 @@ function Sidebar({ playlists = [], playlistsLoaded = true, currentView, selected
       <div className="sidebar-inner">
         <div className="sidebar-header">
           <div className="sidebar-brand">
-            <button className="sidebar-logo" onClick={handleNavigateHome} aria-label="Go to home" title="SiddTify Home">
+            <button className="sidebar-logo" onClick={handleNavigateHome} aria-label="Go to home" title="Kymo Home">
               <PlayPulseLogo size={32} />
             </button>
             <div className="sidebar-brand-text sidebar-fade-item">
-              <h2 className="sidebar-title">SiddTify</h2>
+              <h2 className="sidebar-title">Kymo</h2>
               <span className="sidebar-subtitle">Music workspace</span>
             </div>
           </div>
@@ -168,7 +168,7 @@ function Sidebar({ playlists = [], playlistsLoaded = true, currentView, selected
                 tabIndex={isCollapsed ? -1 : 0}
               >
                 <Coffee size={15} />
-                <span>Support SiddTify</span>
+                <span>Support Kymo</span>
               </button>
             </div>
           )}

@@ -15,6 +15,7 @@ const DEFAULT_MANIFEST_PATH = path.join(
 
 const REQUIRED_PERMISSIONS = [
   'android.permission.INTERNET',
+  'android.permission.ACCESS_WIFI_STATE',
   'android.permission.WAKE_LOCK',
   'android.permission.FOREGROUND_SERVICE',
   'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
@@ -22,7 +23,7 @@ const REQUIRED_PERMISSIONS = [
 ];
 
 const MEDIA_SERVICE_TAG =
-  '<service android:name=".MediaPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />';
+  '<service android:name=".MediaPlaybackService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="mediaPlayback" />';
 
 export function patchAndroidManifestXml(xml) {
   if (typeof xml !== 'string' || !xml.includes('<application') || !xml.includes('</application>')) {

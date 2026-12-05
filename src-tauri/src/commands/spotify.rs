@@ -811,7 +811,6 @@ async fn fetch_playlist_via_embed(client: &Client, raw_url: &str, playlist_id: &
         return Err("no-tracks".to_string());
     }
 
-    let hits_cap = raw_tracks.len() >= 100;
     let mut tracks = Vec::new();
     let mut seen = HashSet::new();
 
@@ -886,8 +885,8 @@ async fn fetch_playlist_via_embed(client: &Client, raw_url: &str, playlist_id: &
         "tracks": tracks,
         "fetchedTrackCount": tracks.len(),
         "trackTotal": Value::Null,
-        "tracksTruncated": hits_cap,
-        "sourceTrackLimit": if hits_cap { serde_json::json!(100) } else { Value::Null },
+        "tracksTruncated": false,
+        "sourceTrackLimit": Value::Null,
         "via": "spotify-embed"
     }))
 }
@@ -1021,7 +1020,8 @@ async fn fetch_playlist_via_ytdlp(raw_url: &str) -> Result<Value, String> {
 #[tauri::command]
 pub async fn spotify_auth_status() -> Result<Value, String> {
     Ok(serde_json::json!({
-        "connected": is_spotify_connected()
+        "connected": is_spotify_connected(),
+        "supported": cfg!(desktop)
     }))
 }
 

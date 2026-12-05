@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="SiddTify Logo" width="112" height="112" />
-
-# SiddTify
+<img src="assets/kymo-banner.png" alt="Kymo" width="380" />
 
 **A lightweight, open-source music player for Android & Desktop built with Tauri v2, Rust, and React — featuring Apple Music–inspired Liquid Glass UI, Spotify/YouTube playlist import, synced lyrics, offline downloads, and background playback.**
 
@@ -19,11 +17,11 @@
 
 ---
 
-## Why SiddTify?
+## Why Kymo?
 
-- **Liquid Glass & Glassmorphism UI** — Adaptive album-art ambient backdrop on desktop and a floating pill dock, swipeable Now Playing sheet, and tactile controls on Android.
+- **Liquid Glass & Glassmorphism UI** — Adaptive album-art ambient backdrop on desktop and a floating pill dock, swipeable Now Playing sheet, and native back-gesture navigation on Android.
 - **Standalone Android App (Pure Rust Backend)** — Streams full-length audio directly on your phone without needing a PC server or external `yt-dlp` binary.
-- **Native Android Media Controls** — Full lockscreen & notification shade controls (`MediaSessionCompat` + `ForegroundService`), cover artwork, headphone-unplug pause, and background playback when the screen is off.
+- **Native Android Media Controls & Background Playback** — Lockscreen & notification controls (`MediaSessionCompat` + `ForegroundService`), AudioFocus, Wi-Fi/CPU wake locks, cover artwork, and headphone-unplug pause.
 - **Spotify & YouTube Playlist Import** — Paste a public Spotify or YouTube playlist/track URL to bring your library in seconds, with artwork backfill and re-sync support.
 - **Personalized "For You" & Global Charts** — Discovers related artists and top tracks tailored to your listening history and library, backed by Deezer charts and recommendations.
 - **Synced Lyrics & Offline Mode** — Real-time synchronized lyrics view and local offline audio downloads for listening without internet.
@@ -34,9 +32,9 @@
 ## Download (Android)
 
 1. Open the **[Latest Release](https://github.com/SiddiqUnknown/Siddtify-MusicPlayer/releases/latest)** page on your Android device (ARM64 / `aarch64`).
-2. Download **`SiddTify-arm64-release.apk`** and install it.
+2. Download **`Kymo-arm64-release.apk`** and install it.
 3. Grant **Notifications** permission on first launch for lockscreen controls and background playback.
-4. Future releases will notify you directly inside the app with a one-tap **Perbarui** prompt.
+4. Future releases notify you directly inside the app with a one-tap **Perbarui** prompt.
 
 ---
 
@@ -46,7 +44,7 @@
 |-------|------------|
 | App Shell & Mobile | [Tauri v2](https://v2.tauri.app/) (Windows Desktop + Android `aarch64`) |
 | Backend | Rust (`tokio`, `reqwest`, `serde`, pure-Rust InnerTube + Deezer) |
-| Android Media | Kotlin `MediaPlaybackService` (`MediaSessionCompat`, `MediaStyle` ForegroundService) |
+| Android Media | Kotlin `MediaPlaybackService` (`MediaSessionCompat`, `MediaStyle`, `AudioFocus`, `WifiLock`) |
 | Frontend | React 18, Webpack 5, Lucide Icons, custom CSS Glassmorphism & Liquid Glass |
 | CI / CD | GitHub Actions automated signed Android APK & GitHub Releases |
 
@@ -80,7 +78,7 @@ cd src-tauri && cargo test
 
 ## Support & Star
 
-If SiddTify makes listening to music better for you, consider:
+If Kymo makes listening to music better for you, consider:
 - Leaving a **⭐ Star** on this repository — it helps others discover the project!
 - Supporting development via **[Saweria](https://saweria.co/SiddiqNakKaya)**.
 

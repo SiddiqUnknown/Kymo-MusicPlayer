@@ -29,11 +29,20 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
       touchStartRef.current = null;
       return undefined;
     }
+    const closeExpanded = () => setMobileExpanded(false);
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') setMobileExpanded(false);
+      if (event.key === 'Escape') closeExpanded();
     };
     document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    if (typeof window !== 'undefined') {
+      window.__siddtifyCloseNowPlaying = closeExpanded;
+    }
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (typeof window !== 'undefined' && window.__siddtifyCloseNowPlaying === closeExpanded) {
+        delete window.__siddtifyCloseNowPlaying;
+      }
+    };
   }, [mobileExpanded]);
 
   useEffect(() => {

@@ -389,10 +389,13 @@ useMediaSession(currentTrack);
       if (cancelled) return;
 
       if (result.status === 'loaded') {
-        // Clear stale previewOnly flags saved by earlier Spotify imports so
-        // full-audio tracks stop displaying "· preview" in the playlist rows.
+        // Clear stale previewOnly flags and unknown-total tracksTruncated flags
+        // saved by earlier Spotify embed imports.
         const cleaned = result.playlists.map(pl => ({
           ...pl,
+          ...(pl?.tracksTruncated && !pl?.trackTotal
+            ? { tracksTruncated: false, sourceTrackLimit: null }
+            : {}),
           songs: Array.isArray(pl.songs)
             ? pl.songs.map(s => (s?.requiresFullAudio && s?.previewOnly ? { ...s, previewOnly: false } : s))
             : []
@@ -543,17 +546,42 @@ useMediaSession(currentTrack);
     )), playlistId);
   }, [commitLibraryChange, playlists]);
 
+  // In-app navigation stack for Android hardware/gesture Back navigation.
+  const viewHistoryRef = useRef([]);
+  const navStateRef = useRef({ view: 'home', playlistId: null });
+  navStateRef.current = { view: currentView, playlistId: selectedPlaylist?.id || null };
+
+  const pushNavHistory = useCallback(() => {
+    const prev = navStateRef.current;
+    const stack = viewHistoryRef.current;
+    const top = stack[stack.length - 1];
+    if (!top || top.view !== prev.view || top.playlistId !== prev.playlistId) {
+      stack.push(prev);
+      if (stack.length > 20) stack.shift();
+    }
+  }, []);
+
   const openPlaylist = useCallback((playlist) => {
+    if (navStateRef.current.view !== 'playlist' || navStateRef.current.playlistId !== playlist?.id) {
+      pushNavHistory();
+    }
     setSelectedPlaylist(playlist);
     setCurrentView('playlist');
     setShowLyrics(false);
-  }, []);
+  }, [pushNavHistory]);
 
   const goToView = useCallback((view) => {
+    if (navStateRef.current.view !== view) {
+      if (view === 'home') {
+        viewHistoryRef.current = [];
+      } else {
+        pushNavHistory();
+      }
+    }
     setCurrentView(view);
     if (view !== 'playlist') setSelectedPlaylist(null);
     setShowLyrics(false);
-  }, []);
+  }, [pushNavHistory]);
 
   const handleNavigate = useCallback((view, playlist = null) => {
     if (view === 'playlist' && playlist) {
@@ -562,6 +590,101 @@ useMediaSession(currentTrack);
     }
     goToView(view);
   }, [goToView, openPlaylist]);
+
+  // Ref holding the latest state for Android's synchronous OnBackPressedDispatcher
+  // bridge (`window.__siddtifyHandleBack`) without re-registering on every render.
+  const backContextRef = useRef(null);
+  backContextRef.current = {
+    rowMenu,
+    addMenu,
+    showImportModal,
+    showCreatePlaylist,
+    showDonateModal,
+    playlistBeingEdited,
+    showQueue,
+    showLyrics,
+    currentView,
+    mobileHomeFilter,
+    playlists
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const handleAndroidBack = () => {
+      const ctx = backContextRef.current;
+      if (!ctx) return false;
+
+      if (ctx.rowMenu.menu) {
+        ctx.rowMenu.closeMenu();
+        return true;
+      }
+      if (ctx.addMenu.menu) {
+        ctx.addMenu.closeMenu();
+        return true;
+      }
+      if (ctx.showImportModal) {
+        setShowImportModal(false);
+        return true;
+      }
+      if (ctx.showCreatePlaylist) {
+        setShowCreatePlaylist(false);
+        return true;
+      }
+      if (ctx.showDonateModal) {
+        setShowDonateModal(false);
+        return true;
+      }
+      if (ctx.playlistBeingEdited) {
+        setPlaylistBeingEdited(null);
+        return true;
+      }
+      if (typeof window.__siddtifyCloseNowPlaying === 'function') {
+        window.__siddtifyCloseNowPlaying();
+        return true;
+      }
+      if (ctx.showQueue) {
+        setShowQueue(false);
+        return true;
+      }
+      if (ctx.showLyrics) {
+        setShowLyrics(false);
+        return true;
+      }
+
+      if (ctx.currentView !== 'home') {
+        const prev = viewHistoryRef.current.pop();
+        if (prev?.view === 'playlist' && prev.playlistId) {
+          const found = ctx.playlists.find((pl) => pl.id === prev.playlistId);
+          if (found) {
+            setSelectedPlaylist(found);
+            setCurrentView('playlist');
+            return true;
+          }
+        }
+        const fallbackView = prev?.view && prev.view !== 'playlist'
+          ? prev.view
+          : (ctx.currentView === 'playlist' ? 'library' : 'home');
+        setSelectedPlaylist(null);
+        setCurrentView(fallbackView);
+        return true;
+      }
+
+      if (ctx.mobileHomeFilter !== 'all') {
+        setMobileHomeFilter('all');
+        return true;
+      }
+
+      return false;
+    };
+
+    window.__siddtifyHandleBack = handleAndroidBack;
+    return () => {
+      if (window.__siddtifyHandleBack === handleAndroidBack) {
+        delete window.__siddtifyHandleBack;
+      }
+    };
+  }, []);
 
   const handleShowImportModal = useCallback(() => {
     // Wait for the store to settle: an import that lands first would otherwise
@@ -1582,7 +1705,7 @@ return () => { cancelled = true; };
                     <div className="mobile-home-brand">
                       <PlayPulseLogo size={28} />
                       <div className="mobile-home-titles">
-                        <span className="mobile-home-eyebrow">SiddTify</span>
+                        <span className="mobile-home-eyebrow">Kymo</span>
                         <h1 className="mobile-home-greeting">{getGreeting()}</h1>
                       </div>
                     </div>
@@ -1591,8 +1714,8 @@ return () => { cancelled = true; };
                         type="button"
                         className="btn-glass mobile-icon-pill"
                         onClick={handleOpenDonateModal}
-                        aria-label="Support SiddTify"
-                        title="Support SiddTify"
+                        aria-label="Support Kymo"
+                        title="Support Kymo"
                       >
                         <Coffee size={18} />
                       </button>
@@ -1980,7 +2103,9 @@ return () => { cancelled = true; };
 
               {currentView === 'playlist' && (
                 <div className="app-view-body">
-                  {selectedPlaylist?.tracksTruncated && (
+                  {selectedPlaylist?.tracksTruncated
+                    && Number(selectedPlaylist.trackTotal) > (selectedPlaylist.songs?.length ?? 0)
+                    && toolStatus.canConnectSpotify && (
                     <div className="playlist-notice">
                       <span>
                         Showing {selectedPlaylist.songs?.length ?? 0} of {selectedPlaylist.trackTotal ?? '?'} songs.

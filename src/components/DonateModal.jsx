@@ -43,7 +43,7 @@ export default function DonateModal({ onOpenExternal, onClose }) {
         <div className="create-playlist-head">
           <div className="create-playlist-heading">
             <Coffee size={18} color="var(--accent-color)" />
-            <h3 id="donate-modal-title">Support SiddTify</h3>
+            <h3 id="donate-modal-title">Support Kymo</h3>
           </div>
           <button type="button" className="btn-icon" onClick={onClose} aria-label="Close">
             <X size={16} />
@@ -51,7 +51,7 @@ export default function DonateModal({ onOpenExternal, onClose }) {
         </div>
 
         <p className="donate-modal-copy">
-          Suka pakai SiddTify? Kamu bisa dukung pengembangan aplikasi ini lewat Saweria —
+          Suka pakai Kymo? Kamu bisa dukung pengembangan aplikasi ini lewat Saweria —
           mendukung <strong>GoPay, QRIS, OVO, dan DANA</strong>.
         </p>
 

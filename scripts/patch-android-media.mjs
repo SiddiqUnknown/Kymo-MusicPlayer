@@ -27,7 +27,10 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -51,14 +54,18 @@ class MediaPlaybackService : Service() {
 
     private lateinit var mediaSession: MediaSessionCompat
     private lateinit var notificationManager: NotificationManager
+    private lateinit var audioManager: AudioManager
     private val artworkExecutor = Executors.newSingleThreadExecutor()
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
     private var noisyReceiverRegistered = false
     private var isInForeground = false
     private var isDestroyed = false
 
-    private var currentTitle = "SiddTify"
+    private var currentTitle = "Kymo"
     private var currentArtist = ""
     private var currentAlbum = ""
     private var currentCoverUrl = ""
@@ -68,6 +75,31 @@ class MediaPlaybackService : Service() {
     private var cachedCoverUrl: String? = null
     private var pendingCoverUrl: String? = null
     private var currentAlbumArt: Bitmap? = null
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                dispatchActionToWebView("pause")
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                dispatchActionToWebView("pause")
+            }
+        }
+    }
+
+    private val detachForegroundRunnable = Runnable {
+        if (!isPlaying && !isDestroyed) {
+            releaseWakeLock()
+            releaseWifiLock()
+            unregisterNoisyReceiver()
+            if (isInForeground) {
+                ServiceCompat.stopForeground(this@MediaPlaybackService, ServiceCompat.STOP_FOREGROUND_DETACH)
+                isInForeground = false
+            }
+            notifySafe(buildNotification(false))
+        }
+    }
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -81,17 +113,33 @@ class MediaPlaybackService : Service() {
         super.onCreate()
         isRunning = true
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         createNotificationChannel()
 
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         wakeLock = powerManager?.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
-            "SiddTify::MediaWakeLock"
+            "Kymo::MediaWakeLock"
         )?.apply {
             setReferenceCounted(false)
         }
 
-        mediaSession = MediaSessionCompat(this, "SiddTifyMediaSession").apply {
+        val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        @Suppress("DEPRECATION")
+        val wifiLockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        } else {
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        }
+        wifiLock = try {
+            wifiManager?.createWifiLock(wifiLockMode, "Kymo::MediaWifiLock")?.apply {
+                setReferenceCounted(false)
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        mediaSession = MediaSessionCompat(this, "KymoMediaSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
                     if (!isInForeground) startForegroundSafe(buildNotification(true))
@@ -128,8 +176,14 @@ class MediaPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) {
+            if (webViewRef?.get() == null) {
+                stopPlaybackService()
+            }
+            return START_NOT_STICKY
+        }
         isRunning = true
-        when (intent?.action) {
+        when (intent.action) {
             ACTION_PLAY_PAUSE -> {
                 if (!isInForeground) startForegroundSafe(buildNotification(isPlaying))
                 dispatchActionToWebView("toggle")
@@ -145,11 +199,13 @@ class MediaPlaybackService : Service() {
             ACTION_STOP -> stopPlaybackService()
             ACTION_UPDATE -> handleUpdate(intent)
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        stopPlaybackService()
+        if (!isPlaying) {
+            stopPlaybackService()
+        }
         super.onTaskRemoved(rootIntent)
     }
 
@@ -157,7 +213,10 @@ class MediaPlaybackService : Service() {
         isDestroyed = true
         isPlaying = false
         isRunning = false
+        mainHandler.removeCallbacks(detachForegroundRunnable)
+        abandonAudioFocus()
         releaseWakeLock()
+        releaseWifiLock()
         unregisterNoisyReceiver()
         artworkExecutor.shutdownNow()
         if (::mediaSession.isInitialized) {
@@ -195,17 +254,18 @@ class MediaPlaybackService : Service() {
         val notification = buildNotification(playing)
 
         if (playing) {
+            mainHandler.removeCallbacks(detachForegroundRunnable)
+            requestAudioFocus()
             acquireWakeLock()
+            acquireWifiLock()
             registerNoisyReceiver()
             startForegroundSafe(notification)
         } else {
-            releaseWakeLock()
-            unregisterNoisyReceiver()
-            if (isInForeground) {
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
-                isInForeground = false
-            }
             notifySafe(notification)
+            // Keep foreground & wakelock briefly so track transitions, seeks,
+            // or quick pauses never drop foreground privilege in background.
+            mainHandler.removeCallbacks(detachForegroundRunnable)
+            mainHandler.postDelayed(detachForegroundRunnable, PAUSE_DETACH_DELAY_MS)
         }
     }
 
@@ -339,7 +399,10 @@ class MediaPlaybackService : Service() {
     private fun stopPlaybackService() {
         isPlaying = false
         isRunning = false
+        mainHandler.removeCallbacks(detachForegroundRunnable)
+        abandonAudioFocus()
         releaseWakeLock()
+        releaseWifiLock()
         unregisterNoisyReceiver()
         if (::mediaSession.isInitialized) {
             mediaSession.isActive = false
@@ -377,6 +440,76 @@ class MediaPlaybackService : Service() {
             }
         } catch (_: Exception) {
             // Ignore already-released wakelock.
+        }
+    }
+
+    private fun acquireWifiLock() {
+        try {
+            wifiLock?.let { lock ->
+                if (!lock.isHeld) {
+                    lock.acquire()
+                }
+            }
+        } catch (_: Exception) {
+            // Ignore wifi lock failures.
+        }
+    }
+
+    private fun releaseWifiLock() {
+        try {
+            wifiLock?.let { lock ->
+                if (lock.isHeld) {
+                    lock.release()
+                }
+            }
+        } catch (_: Exception) {
+            // Ignore already-released wifi lock.
+        }
+    }
+
+    private fun requestAudioFocus() {
+        if (hasAudioFocus) return
+        try {
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                audioFocusRequest = req
+                audioManager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+            hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } catch (_: Exception) {
+            hasAudioFocus = false
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        if (!hasAudioFocus && audioFocusRequest == null) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(audioFocusListener)
+            }
+        } catch (_: Exception) {
+            // Ignore audio focus abandon failures.
+        } finally {
+            hasAudioFocus = false
         }
     }
 
@@ -526,6 +659,7 @@ class MediaPlaybackService : Service() {
         private const val MAX_ARTWORK_PX = 512
         private const val MAX_ARTWORK_BYTES = 5 * 1024 * 1024
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
+        private const val PAUSE_DETACH_DELAY_MS = 15_000L
 
         private val ALLOWED_ACTIONS = setOf(
             "play",
@@ -670,6 +804,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -683,6 +818,37 @@ class MainActivity : TauriActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val webView = mediaWebView
+                if (webView == null) {
+                    handleRootBack(this)
+                    return
+                }
+                try {
+                    webView.evaluateJavascript(
+                        "(function(){ return window.__siddtifyHandleBack ? !!window.__siddtifyHandleBack() : false; })()"
+                    ) { result ->
+                        if (result != "true") {
+                            handleRootBack(this)
+                        }
+                    }
+                } catch (_: Exception) {
+                    handleRootBack(this)
+                }
+            }
+        })
+    }
+
+    private fun handleRootBack(callback: OnBackPressedCallback) {
+        if (MediaPlaybackService.isPlaying) {
+            moveTaskToBack(true)
+            return
+        }
+        callback.isEnabled = false
+        onBackPressedDispatcher.onBackPressed()
+        callback.isEnabled = true
     }
 
     override fun onWebViewCreate(webView: WebView) {
@@ -696,6 +862,15 @@ class MainActivity : TauriActivity() {
         super.onPause()
         if (MediaPlaybackService.isPlaying) {
             mediaWebView?.onResume()
+            mediaWebView?.resumeTimers()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (MediaPlaybackService.isPlaying) {
+            mediaWebView?.onResume()
+            mediaWebView?.resumeTimers()
         }
     }
 
@@ -705,7 +880,7 @@ class MainActivity : TauriActivity() {
             MediaPlaybackService.webViewRef = null
         }
         mediaWebView = null
-        if (isFinishing && MediaPlaybackService.isRunning) {
+        if (isFinishing && !MediaPlaybackService.isPlaying && MediaPlaybackService.isRunning) {
             try {
                 stopService(Intent(this, MediaPlaybackService::class.java))
             } catch (_: Exception) {

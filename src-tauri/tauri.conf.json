@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "SiddTify",
+  "productName": "Kymo",
   "version": "1.0.0",
   "identifier": "com.siddtify.app",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "SiddTify",
+        "title": "Kymo",
         "width": 1200,
         "height": 800,
         "minWidth": 940,

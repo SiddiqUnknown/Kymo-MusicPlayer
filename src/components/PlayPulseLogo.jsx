@@ -1,22 +1,10 @@
-import React, { useId } from 'react';
+import React from 'react';
 
 /**
- * Play & Pulse mark: a hollow play triangle whose apex runs into a four-bar
- * equalizer, drawn as a single stroked path.
- *
- * The 100-unit viewBox leaves ~12% padding on every side. On the tighter grid
- * this replaced, the outermost bar cap sat only 3.75 units from the edge and
- * the sidebar's 1.1x hover scale pushed the mark against its bounds.
- *
- * `size` drives the rendered box, the way the previous version did, rather than
- * a utility class: this project styles with plain CSS, so there is no `w-8 h-8`
- * here. The gradient id is generated per instance because SVG gradient ids share
- * one document-wide namespace - a fixed id would emit duplicate ids the moment
- * the mark is rendered twice.
+ * SiddTify waveform mark: continuous rounded white soundwave inside a dark
+ * squircle, matching the application launcher icon.
  */
 export default function PlayPulseLogo({ size = 32 }) {
-  const gradientId = `playPulseGrad-${useId().replace(/:/g, '')}`;
-
   return (
     <svg
       width={size}
@@ -27,18 +15,12 @@ export default function PlayPulseLogo({ size = 32 }) {
       aria-hidden="true"
       focusable="false"
     >
-      <defs>
-        <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#10b981" />
-          <stop offset="100%" stopColor="#0ea5e9" />
-        </linearGradient>
-      </defs>
-
-      {/* Play triangle, connecting bridge, and equalizer bars */}
+      <rect width="100" height="100" rx="24" fill="#0b0b0b" />
       <path
-        d="M 16 28 L 40 50 L 16 72 Z M 40 50 H 50 M 56 36 V 64 M 66 22 V 78 M 76 32 V 68 M 86 42 V 58"
-        stroke={`url(#${gradientId})`}
-        strokeWidth="7"
+        d="M 20 53 V 43 A 7 7 0 0 1 34 43 V 59 A 7 7 0 0 0 48 59 V 30 A 7 7 0 0 1 62 30 V 70 A 7 7 0 0 0 76 70 V 45 A 6 6 0 0 1 88 45 V 51"
+        transform="translate(-4 0)"
+        stroke="#ffffff"
+        strokeWidth="6.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />

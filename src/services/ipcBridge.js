@@ -457,9 +457,9 @@ export const getSpotifyAuthStatus = async () => {
   if (typeof request !== 'function') return { connected: false, supported: false };
   try {
     const res = await request();
-    return { connected: Boolean(res?.connected), supported: true };
+    return { connected: Boolean(res?.connected), supported: res?.supported !== false };
   } catch {
-    return { connected: false, supported: true };
+    return { connected: false, supported: false };
   }
 };
 

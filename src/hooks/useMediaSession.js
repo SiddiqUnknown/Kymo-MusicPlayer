@@ -6,7 +6,7 @@ import { audioPlayer } from '../services/audioPlayer';
 // invisible outside the app window.
 const supportsMediaSession = typeof navigator !== 'undefined' && 'mediaSession' in navigator;
 
-const BASE_TITLE = 'SiddTify';
+const BASE_TITLE = 'Kymo';
 const ANDROID_POSITION_SYNC_MS = 10000;
 
 const applyTitle = (track) => {
@@ -38,12 +38,17 @@ const syncAndroidMediaState = (track) => {
     if (typeof bridge.updateState !== 'function') return;
     const positionMs = toSafeMs(audioPlayer.getCurrentTime());
     const durationMs = toSafeMs(audioPlayer.getEffectiveDuration());
+    // Keep Android foreground service active while resolving/transitioning to
+    // the next track so OS background limits do not kill playback mid-gap.
+    const activePlayback = Boolean(
+      audioPlayer.isPlaying || audioPlayer.wantsPlay || audioPlayer.isResolving
+    );
     bridge.updateState(
       String(track.title || 'Unknown track'),
       String(track.artist || 'Unknown artist'),
       String(track.album || ''),
       String(track.cover || ''),
-      Boolean(audioPlayer.isPlaying),
+      activePlayback,
       positionMs,
       durationMs
     );
@@ -181,6 +186,8 @@ export function useMediaSession(currentTrack) {
       if (
         event === 'play'
         || event === 'pause'
+        || event === 'resolving'
+        || event === 'trackchange'
         || event === 'loadedmetadata'
         || event === 'durationchange'
         || event === 'seek'
