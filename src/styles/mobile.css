@@ -1779,3 +1779,31 @@
     opacity: 1;
   }
 }
+
+/* In-app APK update prompt (Android only; the banner never renders elsewhere). */
+.update-banner {
+  position: fixed;
+  top: calc(var(--safe-top, 0px) + 12px);
+  left: 12px;
+  right: 12px;
+  z-index: 1600;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 10px 16px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.update-banner-text { flex: 1; font-weight: 600; }
+.update-banner-action { min-height: 44px; padding: 0 18px; }
+.update-banner-close {
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.update-banner-close:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

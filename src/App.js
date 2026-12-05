@@ -10,6 +10,7 @@ import PlayerBar from './components/PlayerBar';
 import LyricsView from './components/LyricsView';
 import TrackErrorToast from './components/TrackErrorToast';
 import ToastHost from './components/ToastHost';
+import UpdateBanner from './components/UpdateBanner';
 import AmbientBackground from './components/AmbientBackground';
 import SearchView from './components/SearchView';
 import EditPlaylistDialog from './components/EditPlaylistDialog';
@@ -2170,6 +2171,7 @@ isActive={isSameTrack(track, currentTrack)}
 
       <TrackErrorToast />
       <ToastHost />
+      <UpdateBanner />
       <PlayerBar
         showLyrics={showLyrics}
         onToggleLyrics={handleToggleLyrics}

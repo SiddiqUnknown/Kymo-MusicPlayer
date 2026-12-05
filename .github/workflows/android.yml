@@ -21,7 +21,7 @@ on:
       - 'docs/**'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android-apk:
@@ -80,6 +80,9 @@ jobs:
 
       - name: Install npm dependencies
         run: npm ci
+
+      - name: Stamp build number for in-app updates
+        run: echo "export const BUILD_NUMBER = ${{ github.run_number }};" > src/services/buildNumber.js
 
       - name: Build renderer bundle
         run: npm run build:renderer
@@ -182,3 +185,15 @@ jobs:
           name: siddtify-android-apk
           path: out/*.apk
           retention-days: 30
+
+      - name: Publish GitHub Release (in-app update source)
+        if: ${{ (inputs.build_type || 'release') == 'release' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "build-${{ github.run_number }}" out/SiddTify-arm64-release.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "SiddTify build ${{ github.run_number }}" \
+            --notes "Automated Android build ${{ github.run_number }} (${GITHUB_SHA::7})."
