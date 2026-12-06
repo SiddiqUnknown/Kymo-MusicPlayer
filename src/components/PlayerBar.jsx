@@ -80,6 +80,14 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
           setIsPlaying(false);
           setStreamState((prev) => (prev.resolving ? { ...prev, resolving: false } : prev));
           break;
+        case 'restore':
+          setCurrentTrack(payload?.currentTrack ?? audioPlayer.currentTrack ?? null);
+          setIsPlaying(Boolean(audioPlayer.isPlaying));
+          setCurrentTime(audioPlayer.getCurrentTime());
+          setDuration(audioPlayer.getEffectiveDuration());
+          setQueueCount(audioPlayer.getUpNext().length);
+          setStreamState({ resolving: false, provider: null, reason: null });
+          break;
         case 'trackchange':
           setCurrentTrack(payload);
           setIsPlaying(audioPlayer.isPlaying);
@@ -88,6 +96,7 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
           setStreamState({ resolving: false, provider: payload?.resolvedProvider || null, reason: null });
           break;
         case 'loadedmetadata':
+          setCurrentTime(audioPlayer.getCurrentTime());
           setDuration(audioPlayer.getEffectiveDuration());
           break;
         case 'volumechange':
@@ -101,8 +110,8 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
           break;
         case 'resolving':
           setCurrentTrack((previous) => payload?.track || previous);
-          setCurrentTime(0);
-          setDuration(Number(payload?.track?.duration) || 0);
+          setCurrentTime(audioPlayer.getCurrentTime());
+          setDuration(Number(payload?.track?.duration) || audioPlayer.getEffectiveDuration() || 0);
           setStreamState({ resolving: true, provider: null, reason: null });
           break;
         case 'resolved':

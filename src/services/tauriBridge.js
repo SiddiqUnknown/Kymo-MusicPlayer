@@ -37,6 +37,10 @@ export function setupTauriBridge() {
         return invoke('listen_history_save', { payload });
       }
     },
+    playbackState: {
+      load: () => invoke('playback_state_load'),
+      save: (state) => invoke('playback_state_save', { payload: { state } })
+    },
     stream: {
       resolveFullAudio: (track) => invoke('stream_resolve_full_audio', { track })
     },

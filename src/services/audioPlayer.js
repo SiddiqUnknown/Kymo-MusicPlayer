@@ -1,4 +1,4 @@
-import { isEphemeralStreamUrl, isExpiredStreamUrl } from './streamUrl.js';
+import { isEphemeralStreamUrl, isExpiredStreamUrl, sanitizeTrackForStorage } from './streamUrl.js';
 
 // Resolved stream URLs are short-lived CDN links, so the cache is bounded and
 // expires: a stale entry must fall back to a fresh lookup rather than fail.
@@ -36,6 +36,10 @@ function trackKey(track) {
 }
 
 const SETTINGS_KEY = 'siddtify:player-settings';
+const PLAYBACK_STATE_KEY = 'siddtify:playback-state';
+const MAX_PERSISTED_QUEUE = 200;
+const MAX_PERSISTED_UP_NEXT = 100;
+const TIMEUPDATE_SAVE_INTERVAL_MS = 5000;
 
 function loadSettings() {
   try {
@@ -52,6 +56,92 @@ function saveSettings(settings) {
     if (typeof localStorage === 'undefined') return;
     const current = loadSettings();
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...current, ...settings }));
+  } catch {}
+}
+
+function sanitizeTrackList(tracks, limit) {
+  if (!Array.isArray(tracks)) return [];
+  return tracks
+    .filter((item) => item && typeof item === 'object')
+    .slice(0, limit)
+    .map(sanitizeTrackForStorage);
+}
+
+function sliceQueueForPersistence(queue, currentIndex) {
+  const valid = Array.isArray(queue)
+    ? queue.filter((item) => item && typeof item === 'object')
+    : [];
+  if (valid.length === 0) return { queue: [], currentIndex: 0 };
+
+  const clampedIndex = Number.isInteger(currentIndex)
+    ? Math.max(0, Math.min(currentIndex, valid.length - 1))
+    : 0;
+
+  if (valid.length <= MAX_PERSISTED_QUEUE) {
+    return {
+      queue: valid.map(sanitizeTrackForStorage),
+      currentIndex: clampedIndex
+    };
+  }
+
+  let start = Math.max(0, clampedIndex - Math.floor(MAX_PERSISTED_QUEUE / 2));
+  if (start + MAX_PERSISTED_QUEUE > valid.length) {
+    start = Math.max(0, valid.length - MAX_PERSISTED_QUEUE);
+  }
+  return {
+    queue: valid.slice(start, start + MAX_PERSISTED_QUEUE).map(sanitizeTrackForStorage),
+    currentIndex: clampedIndex - start
+  };
+}
+
+function normalizePersistedState(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+
+  const currentTrack = raw.currentTrack && typeof raw.currentTrack === 'object'
+    ? sanitizeTrackForStorage(raw.currentTrack)
+    : null;
+  const { queue, currentIndex } = sliceQueueForPersistence(raw.queue, raw.currentIndex);
+  const upNext = sanitizeTrackList(raw.upNext, MAX_PERSISTED_UP_NEXT);
+
+  if (!currentTrack && queue.length === 0 && upNext.length === 0) {
+    return null;
+  }
+
+  const rawTime = Number(raw.currentTime);
+  const currentTime = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : 0;
+  const rawDuration = Number(raw.duration);
+  const duration = Number.isFinite(rawDuration) && rawDuration > 0
+    ? rawDuration
+    : (Number(currentTrack?.duration) || 0);
+  const rawUpdatedAt = Number(raw.updatedAt);
+  const updatedAt = Number.isFinite(rawUpdatedAt) && rawUpdatedAt > 0 ? rawUpdatedAt : 0;
+
+  return {
+    currentTrack,
+    queue,
+    upNext,
+    currentIndex,
+    currentTime,
+    duration,
+    updatedAt
+  };
+}
+
+function readLocalPlaybackState() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(PLAYBACK_STATE_KEY);
+    if (!raw) return null;
+    return normalizePersistedState(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalPlaybackState(snapshot) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(PLAYBACK_STATE_KEY, JSON.stringify(snapshot));
   } catch {}
 }
 
@@ -103,14 +193,137 @@ export class AudioPlayerService {
     this.loadGeneration = 0;
     this.wantsPlay = false;
     this.isResolving = false;
+    this.pendingRestoreTime = null;
+    this.pendingRestoreTrackKey = null;
+    this.restoredDuration = 0;
+    this.playbackStateUpdatedAt = 0;
+    this.hasUserInteracted = false;
+    this.lastTimeSaveAt = 0;
     this.initAudio();
+    this.initPersistenceListeners();
+    const localSnapshot = readLocalPlaybackState();
+    if (localSnapshot) {
+      this.applyRestoredSnapshot(localSnapshot);
+    }
+  }
+
+  initPersistenceListeners() {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', () => {
+        if (this.currentTrack || this.queue.length > 0 || this.upNext.length > 0) {
+          this.persistPlaybackState({ immediate: true });
+        }
+      });
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden' && (this.currentTrack || this.queue.length > 0 || this.upNext.length > 0)) {
+          this.persistPlaybackState({ immediate: true });
+        }
+      });
+    }
+  }
+
+  applyRestoredSnapshot(snapshot) {
+    this.currentTrack = snapshot.currentTrack;
+    this.queue = [...snapshot.queue];
+    this.upNext = [...snapshot.upNext];
+    this.currentIndex = snapshot.currentIndex;
+    this.isPlaying = false;
+    this.wantsPlay = false;
+    this.isResolving = false;
+    this.shuffleVisited = new Set(this.queue.length > 0 ? [this.currentIndex] : []);
+    this.generateShuffledIndices();
+    this.pendingRestoreTime = snapshot.currentTime > 0 ? snapshot.currentTime : null;
+    this.pendingRestoreTrackKey = snapshot.currentTrack && snapshot.currentTime > 0
+      ? trackKey(snapshot.currentTrack)
+      : null;
+    this.restoredDuration = snapshot.duration > 0
+      ? snapshot.duration
+      : (Number(snapshot.currentTrack?.duration) || 0);
+    this.playbackStateUpdatedAt = snapshot.updatedAt || 0;
+  }
+
+  clearPendingRestore() {
+    this.pendingRestoreTime = null;
+    this.pendingRestoreTrackKey = null;
+  }
+
+  buildPlaybackSnapshot() {
+    const { queue, currentIndex } = sliceQueueForPersistence(this.queue, this.currentIndex);
+    const upNext = sanitizeTrackList(this.upNext, MAX_PERSISTED_UP_NEXT);
+    const currentTrack = this.currentTrack ? sanitizeTrackForStorage(this.currentTrack) : null;
+    const rawTime = Number(this.getCurrentTime());
+    const currentTime = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : 0;
+    const rawDuration = Number(this.getEffectiveDuration());
+    const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0;
+
+    return {
+      currentTrack,
+      queue,
+      upNext,
+      currentIndex,
+      currentTime,
+      duration,
+      updatedAt: Date.now()
+    };
+  }
+
+  persistPlaybackState({ immediate = true } = {}) {
+    const now = Date.now();
+    if (!immediate && now - this.lastTimeSaveAt < TIMEUPDATE_SAVE_INTERVAL_MS) {
+      return;
+    }
+    this.lastTimeSaveAt = now;
+    const snapshot = this.buildPlaybackSnapshot();
+    this.playbackStateUpdatedAt = snapshot.updatedAt;
+    writeLocalPlaybackState(snapshot);
+
+    const saver = typeof window !== 'undefined' ? window.siddtifyApi?.playbackState?.save : null;
+    if (typeof saver === 'function') {
+      Promise.resolve(saver(snapshot)).catch((error) => {
+        console.warn('[AudioPlayer] Failed to persist playback state:', error);
+      });
+    }
+  }
+
+  async hydratePersistedState() {
+    if (this.hasUserInteracted || this.isPlaying || this.wantsPlay) return false;
+    const loader = typeof window !== 'undefined' ? window.siddtifyApi?.playbackState?.load : null;
+    if (typeof loader !== 'function') return false;
+
+    try {
+      const result = await loader();
+      if (this.hasUserInteracted || this.isPlaying || this.wantsPlay) return false;
+      if (!result || result.status !== 'loaded' || !result.state) return false;
+
+      const snapshot = normalizePersistedState(result.state);
+      if (!snapshot) return false;
+
+      const hasLocal = Boolean(this.currentTrack || this.queue.length > 0 || this.upNext.length > 0);
+      if (hasLocal && this.playbackStateUpdatedAt >= snapshot.updatedAt) {
+        return false;
+      }
+
+      this.applyRestoredSnapshot(snapshot);
+      writeLocalPlaybackState(snapshot);
+      this.notify('restore', this.getState());
+      return true;
+    } catch (error) {
+      console.warn('[AudioPlayer] Failed to hydrate persisted playback state:', error);
+      return false;
+    }
   }
 
   initAudio() {
     if (typeof window !== 'undefined') {
       this.audio = new Audio();
+      this.audio.preload = 'auto';
       this.audio.volume = this.volume;
-      this.audio.addEventListener('timeupdate', () => this.notify('timeupdate'));
+      this.audio.addEventListener('timeupdate', () => {
+        this.notify('timeupdate');
+        this.persistPlaybackState({ immediate: false });
+      });
       this.audio.addEventListener('ended', () => this.handleEnded());
       this.audio.addEventListener('play', () => {
         this.isPlaying = true;
@@ -123,6 +336,7 @@ export class AudioPlayerService {
       this.audio.addEventListener('pause', () => {
         this.isPlaying = false;
         this.notify('pause');
+        this.persistPlaybackState({ immediate: true });
       });
       this.audio.addEventListener('loadedmetadata', () => {
         // Backstop for a "full" stream that turns out to be a 30s clip - the
@@ -134,6 +348,16 @@ export class AudioPlayerService {
         if (!this.currentTrack?.offline && this.currentTrack?.fullLength && !isKnownShort && Number.isFinite(seconds) && seconds > 0 && seconds < PREVIEW_MAX_SECONDS && this.canRetry(this.currentTrack)) {
           this.retryAndResume(this.currentTrack, { fromError: true });
           return;
+        }
+        if (this.pendingRestoreTime !== null) {
+          const target = this.pendingRestoreTime;
+          const matchesTrack = !this.pendingRestoreTrackKey
+            || (this.currentTrack && trackKey(this.currentTrack) === this.pendingRestoreTrackKey);
+          this.clearPendingRestore();
+          if (matchesTrack && Number.isFinite(seconds) && seconds > 0) {
+            const clamped = seconds > 1 ? Math.max(0, Math.min(target, seconds - 1)) : 0;
+            this.audio.currentTime = clamped;
+          }
         }
         this.notify('loadedmetadata');
       });
@@ -162,6 +386,9 @@ export class AudioPlayerService {
   }
 
   setQueue(tracks, startIndex = 0) {
+    this.hasUserInteracted = true;
+    this.clearPendingRestore();
+    this.restoredDuration = 0;
     this.cancelPrefetch();
     // The queue just changed underneath whatever the pointer was over, so a
     // pending hint is now pointing at a track that may not be in the list any
@@ -207,17 +434,21 @@ export class AudioPlayerService {
 
     try {
       this.audio.pause();
-      this.audio.removeAttribute('src');
-      this.audio.load();
+      if (this.audio.getAttribute('src')) {
+        this.audio.removeAttribute('src');
+        this.audio.load();
+      }
     } catch {
       // Ignore detach errors on mock or uninitialized media elements.
     }
 
     const offline = { ...track, audioUrl: url, fullLength: true, previewOnly: false, offline: true };
+    this.isResolving = false;
     this.currentTrack = offline;
     this.audio.src = url;
     this.audio.load();
     this.notify('trackchange', offline);
+    this.persistPlaybackState({ immediate: true });
     return true;
   }
 
@@ -250,6 +481,7 @@ export class AudioPlayerService {
       previewOnly: false,
       resolvedProvider: data.provider,
       matchedTitle: data.matchedTitle,
+      sourcePageUrl: track.sourcePageUrl || data.sourcePageUrl || undefined,
       metadataDuration: data.metadataDuration || track.metadataDuration || track.duration,
       resolvedDuration: data.resolvedDuration || track.duration,
       duration: data.resolvedDuration || track.duration
@@ -414,62 +646,100 @@ export class AudioPlayerService {
    * queue is unaffected. A track that resolves is simply already in the cache
    * when the click arrives.
    */
-  hintTrack(track) {
-    if (!track || !this.needsFullAudio(track)) return;
+  hintTrack(track, { delayMs = HINT_DELAY_MS } = {}) {
+    if (!track || !this.streamResolver || this.offlineTracks.has(track.id) || !this.needsFullAudio(track)) return;
+    if (this.getCachedResolution(track)) return;
 
     // Only the last hint counts. Moving down a list would otherwise queue a
     // resolve for every row it passed.
     if (this.hintTimer) clearTimeout(this.hintTimer);
 
-    this.hintTimer = setTimeout(() => {
+    const runHint = () => {
       this.hintTimer = null;
-      // Whatever is already being resolved has the yt-dlp process; adding a
+      // Whatever is already being resolved has the resolver slot; adding a
       // second one here is what the one-in-flight rule exists to prevent.
       if (this.resolutionInflight.size > 0) return;
       this.resolveStream(track, { background: true }).catch(error => {
         console.warn('[AudioPlayer] Hint failed for:', track.title, error);
       });
-    }, HINT_DELAY_MS);
+    };
+
+    if (delayMs <= 0) {
+      runHint();
+      return;
+    }
+
+    this.hintTimer = setTimeout(runHint, delayMs);
   }
 
   schedulePrefetch() {
     this.cancelPrefetch();
-    if (!this.streamResolver || this.queue.length < 2) return;
-this.prefetchTimer = setTimeout(() => {
+    if (!this.streamResolver || (this.queue.length < 2 && this.upNext.length === 0)) return;
+    this.prefetchTimer = setTimeout(() => {
       this.prefetchTimer = null;
       this.prefetchUpcoming();
     }, PREFETCH_DELAY_MS);
   }
 
   // Resolves the upcoming tracks while the current one plays so a skip or a
-  // natural end starts immediately instead of waiting on yt-dlp.
+  // natural end starts immediately instead of waiting on the resolver.
   //
-  // Two tracks ahead rather than one. yt-dlp is a child process and takes about
-  // four seconds to hand back an audio URL, so a single-track prefetch only
-  // helps a skip made after it lands: skipping twice inside those four seconds
-  // still waits. Two ahead covers skipping to the next track and the one after
-  // it, which is as deep as is useful before the queue has moved under us.
-  //
-  // Still strictly one lookup in flight at a time, so this costs a second
-  // concurrent yt-dlp process at most, not six.
+  // Up Next tracks are prioritized ahead of the main queue, and up to
+  // PREFETCH_DEPTH tracks are chained sequentially (strictly one lookup in
+  // flight at a time).
   prefetchUpcoming() {
+    if (!this.streamResolver) return;
     const upcoming = [];
-    let index = this.currentIndex;
+    const seenKeys = new Set();
+    const currentKey = this.currentTrack ? trackKey(this.currentTrack) : null;
+    if (currentKey) seenKeys.add(currentKey);
 
-    for (let step = 0; step < PREFETCH_DEPTH; step++) {
+    const consider = (candidate) => {
+      if (!candidate || upcoming.length >= PREFETCH_DEPTH) return;
+      const key = trackKey(candidate);
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      if (this.offlineTracks.has(candidate.id)) return;
+      if (!this.needsFullAudio(candidate)) return;
+      if (this.getCachedResolution(candidate)) return;
+      upcoming.push(candidate);
+    };
+
+    for (const track of this.upNext) {
+      consider(track);
+      if (upcoming.length >= PREFETCH_DEPTH) break;
+    }
+
+    let index = this.currentIndex;
+    for (let step = 0; step < PREFETCH_DEPTH && upcoming.length < PREFETCH_DEPTH; step++) {
       index = this.advanceIndex(index, 1);
       if (index === null || index === this.currentIndex) break;
-      const next = this.queue[index];
-      if (next && this.needsFullAudio(next)) upcoming.push(next);
+      consider(this.queue[index]);
     }
 
-    for (const track of upcoming) {
+    if (upcoming.length === 0) return;
+
+    const gen = this.loadGeneration;
+    const runNext = (idx) => {
+      if (idx >= upcoming.length || gen !== this.loadGeneration) return;
       if (this.resolutionInflight.size > 0) return;
-      // Already-resolved tracks are skipped by resolveStream itself.
-      this.resolveStream(track, { background: true }).catch(error => {
-        console.warn('[AudioPlayer] Prefetch failed for:', track.title, error);
-      });
-    }
+      const track = upcoming[idx];
+      if (this.getCachedResolution(track)) {
+        runNext(idx + 1);
+        return;
+      }
+      this.resolveStream(track, { background: true })
+        .catch(error => {
+          console.warn('[AudioPlayer] Prefetch failed for:', track.title, error);
+        })
+        .finally(() => {
+          if (gen === this.loadGeneration) {
+            runNext(idx + 1);
+          }
+        });
+    };
+
+    runNext(0);
   }
 
   /** The queue position `offset` places from `from`, or null at the end. */
@@ -487,13 +757,16 @@ this.prefetchTimer = setTimeout(() => {
   stopCurrentAudio() {
     if (!this.audio) return;
     this.audio.pause();
-    this.audio.removeAttribute('src');
-    this.audio.load();
+    if (this.audio.getAttribute('src')) {
+      this.audio.removeAttribute('src');
+      this.audio.load();
+    }
     this.isPlaying = false;
   }
 
   async loadCurrentTrack({ isRetry = false, forceRefresh = false } = {}) {
     const generation = ++this.loadGeneration;
+    this.isResolving = false;
     this.cancelPrefetch();
     this.cancelHint();
     const track = this.queue[this.currentIndex];
@@ -634,16 +907,20 @@ this.prefetchTimer = setTimeout(() => {
 
     try {
       this.audio.pause();
-      this.audio.removeAttribute('src');
-      this.audio.load();
+      if (this.audio.getAttribute('src')) {
+        this.audio.removeAttribute('src');
+        this.audio.load();
+      }
     } catch {
       // Ignore detach errors on mock or uninitialized media elements.
     }
 
+    this.isResolving = false;
     this.currentTrack = track;
     this.audio.src = track.audioUrl;
     this.audio.load();
     this.notify('trackchange', track);
+    this.persistPlaybackState({ immediate: true });
     return track;
   }
 
@@ -670,17 +947,27 @@ this.prefetchTimer = setTimeout(() => {
     // Nothing is queued until the user picks a track; pressing play on an idle
     // player should do nothing rather than ask the element to play no source.
     if (!this.audio || !this.currentTrack) return;
+    this.hasUserInteracted = true;
     this.wantsPlay = true;
-    // If playback was paused/cancelled mid-resolve, no src is loaded yet: re-trigger load.
-    if (!this.audio.getAttribute('src') && this.queue[this.currentIndex]) {
-      this.loadCurrentTrack().then(track => {
-        if (track && this.wantsPlay && this.audio?.getAttribute('src')) {
-          this.audio.play().catch(e => {
-            if (e?.name !== 'AbortError') console.error('Play failed:', e);
-          });
-        }
-      });
-      return;
+    // If playback was paused/cancelled mid-resolve or restored from persistence,
+    // no src is loaded yet: lazily load the current track.
+    if (!this.audio.getAttribute('src')) {
+      if (!this.queue[this.currentIndex]) {
+        this.queue = [this.currentTrack];
+        this.currentIndex = 0;
+        this.shuffleVisited = new Set();
+        this.generateShuffledIndices();
+      }
+      if (this.queue[this.currentIndex]) {
+        this.loadCurrentTrack().then(track => {
+          if (track && this.wantsPlay && this.audio?.getAttribute('src')) {
+            this.audio.play().catch(e => {
+              if (e?.name !== 'AbortError') console.error('Play failed:', e);
+            });
+          }
+        });
+        return;
+      }
     }
     this.audio.play().catch(e => {
       if (e?.name !== 'AbortError') console.error('Play failed:', e);
@@ -688,6 +975,7 @@ this.prefetchTimer = setTimeout(() => {
   }
 
   pause() {
+    this.hasUserInteracted = true;
     this.wantsPlay = false;
     this.isResolving = false;
     this.consecutiveFailures = 0;
@@ -699,6 +987,7 @@ this.prefetchTimer = setTimeout(() => {
     if (this.audio) this.audio.pause();
     this.isPlaying = false;
     this.notify('pause');
+    this.persistPlaybackState({ immediate: true });
   }
 
   togglePlay() {
@@ -708,30 +997,72 @@ this.prefetchTimer = setTimeout(() => {
 
   addToQueue(track) {
     if (!track) return false;
+    this.hasUserInteracted = true;
+    const wasEmpty = this.upNext.length === 0;
     this.upNext = [...this.upNext, track];
     this.notify('queuechange', { upNext: this.upNext });
+    this.persistPlaybackState({ immediate: true });
+    if (wasEmpty && this.isPlaying) {
+      this.prefetchUpcoming();
+    }
     return true;
   }
 
   removeFromQueue(index) {
     if (index < 0 || index >= this.upNext.length) return false;
+    this.hasUserInteracted = true;
     this.upNext = this.upNext.filter((_, i) => i !== index);
     this.notify('queuechange', { upNext: this.upNext });
+    this.persistPlaybackState({ immediate: true });
+    if (index === 0 && this.isPlaying) {
+      this.prefetchUpcoming();
+    }
+    return true;
+  }
+
+  moveInQueue(fromIndex, toIndex) {
+    if (
+      !Number.isInteger(fromIndex)
+      || !Number.isInteger(toIndex)
+      || fromIndex < 0
+      || toIndex < 0
+      || fromIndex >= this.upNext.length
+      || toIndex >= this.upNext.length
+      || fromIndex === toIndex
+    ) {
+      return false;
+    }
+    this.hasUserInteracted = true;
+    const nextUpNext = [...this.upNext];
+    const [moved] = nextUpNext.splice(fromIndex, 1);
+    nextUpNext.splice(toIndex, 0, moved);
+    this.upNext = nextUpNext;
+    this.notify('queuechange', { upNext: this.upNext });
+    this.persistPlaybackState({ immediate: true });
+    if (fromIndex === 0 || toIndex === 0) {
+      this.prefetchUpcoming();
+    }
     return true;
   }
 
   clearQueue() {
     if (this.upNext.length === 0) return false;
+    this.hasUserInteracted = true;
     this.upNext = [];
     this.notify('queuechange', { upNext: this.upNext });
+    this.persistPlaybackState({ immediate: true });
     return true;
   }
 
   playFromQueue(index) {
     if (index < 0 || index >= this.upNext.length) return;
+    this.hasUserInteracted = true;
+    this.clearPendingRestore();
+    this.restoredDuration = 0;
     const track = this.upNext[index];
     this.upNext = this.upNext.filter((_, i) => i !== index);
     this.notify('queuechange', { upNext: this.upNext });
+    this.persistPlaybackState({ immediate: true });
     if (this.queue.length === 0) {
       this.setQueue([track], 0).then(t => { if (t) this.play(); });
     } else {
@@ -747,6 +1078,9 @@ this.prefetchTimer = setTimeout(() => {
   }
 
   next({ fromFailure = false } = {}) {
+    this.hasUserInteracted = true;
+    this.clearPendingRestore();
+    this.restoredDuration = 0;
     if (!fromFailure) {
       this.consecutiveFailures = 0;
       this.wantsPlay = true;
@@ -755,6 +1089,7 @@ this.prefetchTimer = setTimeout(() => {
     if (queued) {
       this.upNext = this.upNext.slice(1);
       this.notify('queuechange', { upNext: this.upNext });
+      this.persistPlaybackState({ immediate: true });
       if (this.queue.length === 0) {
         this.setQueue([queued], 0).then(track => {
           if (track && this.wantsPlay) this.play();
@@ -778,11 +1113,14 @@ this.prefetchTimer = setTimeout(() => {
 
   previous() {
     if (this.queue.length === 0) return;
+    this.hasUserInteracted = true;
     this.consecutiveFailures = 0;
     this.wantsPlay = true;
     if (this.audio && this.audio.currentTime > 3) {
       this.seek(0);
     } else {
+      this.clearPendingRestore();
+      this.restoredDuration = 0;
       this.currentIndex = this.getPrevIndex();
       this.loadCurrentTrack().then(track => {
         if (track && this.wantsPlay) this.play();
@@ -791,17 +1129,44 @@ this.prefetchTimer = setTimeout(() => {
   }
 
   seek(time) {
-    if (this.audio) {
-      this.audio.currentTime = Math.max(0, Math.min(time, this.audio.duration || 0));
-      this.notify('seek', this.audio.currentTime);
+    this.hasUserInteracted = true;
+    const rawTime = Number(time);
+    const requested = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : 0;
+    const hasLoadedAudio = Boolean(
+      this.audio
+      && this.audio.getAttribute?.('src')
+      && Number.isFinite(this.audio.duration)
+      && this.audio.duration > 0
+    );
+
+    if (hasLoadedAudio) {
+      this.clearPendingRestore();
+      const clamped = Math.max(0, Math.min(requested, this.audio.duration));
+      this.audio.currentTime = clamped;
+      this.notify('seek', clamped);
+      this.persistPlaybackState({ immediate: true });
+      return;
     }
+
+    const effectiveDuration = this.getEffectiveDuration();
+    const clamped = effectiveDuration > 0
+      ? Math.max(0, Math.min(requested, effectiveDuration))
+      : 0;
+    if (clamped > 0 && this.currentTrack) {
+      this.pendingRestoreTime = clamped;
+      this.pendingRestoreTrackKey = trackKey(this.currentTrack);
+    } else {
+      this.clearPendingRestore();
+    }
+    this.notify('seek', clamped);
+    this.persistPlaybackState({ immediate: true });
   }
 
   getMetadataDuration() {
     const track = this.currentTrack;
     if (!track) return 0;
     if (track.fullLength && this.audio?.duration > 0) return this.audio.duration;
-    return Number(track.duration) || Number(track.resolvedDuration) || 0;
+    return Number(track.duration) || Number(track.resolvedDuration) || this.restoredDuration || 0;
   }
 
   getEffectiveDuration() {
@@ -843,7 +1208,12 @@ this.prefetchTimer = setTimeout(() => {
   }
 
   getCurrentTime() {
-    return this.audio?.currentTime || 0;
+    const audioTime = this.audio?.currentTime;
+    if (Number.isFinite(audioTime) && audioTime > 0) return audioTime;
+    if (this.pendingRestoreTime !== null) {
+      return this.pendingRestoreTime;
+    }
+    return audioTime || 0;
   }
 
   getDuration() {
@@ -868,6 +1238,7 @@ this.prefetchTimer = setTimeout(() => {
   }
 
   handleEnded() {
+    this.persistPlaybackState({ immediate: true });
     const track = this.currentTrack;
 
     // A 30-second preview ran out. Swap in the full-length stream while the

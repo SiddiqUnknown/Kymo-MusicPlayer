@@ -24,7 +24,8 @@ export default function SearchView({
   onPickHistory,
   onClearHistory,
   onRetry,
-  onHint
+  onHint,
+  onCancelHint
 }) {
   const isLoading = status === 'loading';
   const hasResults = status === 'done' && results.length > 0;
@@ -107,6 +108,7 @@ export default function SearchView({
                 onMenu={onMenu}
                 onSelect={onPlay}
                 onHint={onHint}
+                onCancelHint={onCancelHint}
               />
             ))}
           </div>

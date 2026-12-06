@@ -3710,14 +3710,62 @@ a {
 .queue-panel-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
   transition: background 0.15s;
 }
 
 .queue-panel-row:hover {
   background: rgba(255, 255, 255, 0.05);
+}
+
+.queue-panel-track-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.queue-panel-track-btn:active {
+  opacity: 0.78;
+}
+
+.queue-panel-track-btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.queue-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.queue-panel-actions .btn-icon:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.queue-panel-actions .btn-icon:active:not(:disabled) {
+  transform: scale(0.94);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.queue-panel-actions .btn-icon:disabled:hover {
+  color: var(--text-muted);
+  background: transparent;
 }
 
 .queue-panel-cover {
@@ -3849,4 +3897,197 @@ a {
   color: #fecaca;
   background: rgba(248, 113, 113, 0.2);
   border-color: rgba(248, 113, 113, 0.52);
+}
+
+/* ==========================================================================
+   Kymo Animated Logo (Playback-Synced Wave Flow + Cold-Launch Intro Draw-In)
+   ========================================================================== */
+@keyframes kymoWaveFlow {
+  from {
+    stroke-dashoffset: 102;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes kymoWaveBreath {
+  0%,
+  100% {
+    transform: scaleY(0.94);
+  }
+  50% {
+    transform: scaleY(1.06);
+  }
+}
+
+@keyframes kymoLogoDrawIn {
+  from {
+    stroke-dashoffset: 102;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes kymoWordmarkRise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kymo-logo {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 24%;
+  transition: box-shadow 0.35s ease;
+}
+
+.kymo-logo-ring {
+  stroke: var(--ambient-accent, #2dd4bf);
+  opacity: 0;
+  transition: opacity 0.35s ease, stroke 0.45s ease;
+}
+
+.kymo-logo-wave {
+  transform-box: view-box;
+  transform-origin: 54px 50px;
+}
+
+.kymo-logo-path-base {
+  opacity: 1;
+  transition: opacity 0.25s ease;
+}
+
+.kymo-logo-path-flow {
+  stroke-dasharray: 28 74;
+  stroke-dashoffset: 102;
+}
+
+.kymo-logo.is-playing {
+  box-shadow: 0 0 12px var(--ambient-accent-glow, rgba(45, 212, 191, 0.34));
+}
+
+.kymo-logo.is-playing .kymo-logo-ring {
+  opacity: 0.42;
+}
+
+.kymo-logo.is-playing .kymo-logo-wave {
+  animation: kymoWaveBreath 1.6s ease-in-out infinite;
+}
+
+.kymo-logo.is-playing .kymo-logo-path-base {
+  opacity: 0.35;
+}
+
+.kymo-logo.is-playing .kymo-logo-path-flow {
+  stroke-dasharray: 28 74;
+  animation: kymoWaveFlow 1.6s linear infinite;
+}
+
+.kymo-logo.is-resolving {
+  box-shadow: 0 0 10px var(--ambient-accent-soft, rgba(45, 212, 191, 0.18));
+}
+
+.kymo-logo.is-resolving .kymo-logo-ring {
+  opacity: 0.55;
+}
+
+.kymo-logo.is-resolving .kymo-logo-path-base {
+  opacity: 0.28;
+}
+
+.kymo-logo.is-resolving .kymo-logo-path-flow {
+  stroke-dasharray: 20 82;
+  animation: kymoWaveFlow 0.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.kymo-logo.is-intro {
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+}
+
+.kymo-logo.is-intro .kymo-logo-ring {
+  stroke: rgba(255, 255, 255, 0.22);
+  opacity: 1;
+}
+
+.kymo-logo.is-intro .kymo-logo-path-base {
+  stroke-dasharray: 102;
+  stroke-dashoffset: 102;
+  animation: kymoLogoDrawIn 550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.kymo-intro-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b0b0b;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 250ms ease-out;
+}
+
+.kymo-intro-splash.is-fading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kymo-intro-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.kymo-intro-wordmark {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #ffffff;
+  opacity: 0;
+  transform: translateY(8px);
+  animation: kymoWordmarkRise 360ms cubic-bezier(0.22, 1, 0.36, 1) 240ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kymo-logo,
+  .kymo-logo-ring,
+  .kymo-logo-path-base,
+  .kymo-intro-splash {
+    transition: none;
+  }
+
+  .kymo-logo.is-playing .kymo-logo-wave,
+  .kymo-logo.is-playing .kymo-logo-path-flow,
+  .kymo-logo.is-resolving .kymo-logo-path-flow,
+  .kymo-logo.is-intro .kymo-logo-path-base,
+  .kymo-intro-wordmark {
+    animation: none;
+  }
+
+  .kymo-logo.is-playing .kymo-logo-path-base,
+  .kymo-logo.is-resolving .kymo-logo-path-base,
+  .kymo-logo.is-intro .kymo-logo-path-base {
+    opacity: 1;
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
+  }
+
+  .kymo-logo-path-flow {
+    display: none;
+  }
+
+  .kymo-intro-wordmark {
+    opacity: 1;
+    transform: none;
+  }
 }

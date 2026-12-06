@@ -27,6 +27,8 @@ pub struct StreamData {
     pub resolved_duration: Option<f64>,
     #[serde(rename = "metadataDuration")]
     pub metadata_duration: Option<f64>,
+    #[serde(rename = "sourcePageUrl", skip_serializing_if = "Option::is_none")]
+    pub source_page_url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -38,6 +40,8 @@ pub struct StreamResponse {
 
 const STREAM_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const STREAM_CACHE_LIMIT: usize = 50;
+const VIDEO_ID_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+const VIDEO_ID_CACHE_LIMIT: usize = 200;
 const MIN_FULL_AUDIO_SECONDS: f64 = 35.0;
 const CHROME_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -50,9 +54,10 @@ const YTDLP_ANDROID_FORMAT: &str =
 const PROBE_BACKOFF_MS: [u64; 5] = [1000, 1200, 1500, 1800, 2000];
 
 static STREAM_CACHE: OnceLock<Mutex<HashMap<String, (Instant, StreamData)>>> = OnceLock::new();
+static VIDEO_ID_CACHE: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
 static YTDLP_SEMAPHORE: Semaphore = Semaphore::const_new(1);
+static INNERTUBE_SEMAPHORE: Semaphore = Semaphore::const_new(3);
 static PROBE_CLIENT: OnceLock<Client> = OnceLock::new();
-static INNERTUBE_PROBE_CLIENT: OnceLock<Client> = OnceLock::new();
 static INVIDIOUS_CLIENT: OnceLock<Client> = OnceLock::new();
 static ACTIVE_GEN: AtomicU64 = AtomicU64::new(0);
 static CANCEL_CH: OnceLock<(watch::Sender<u64>, watch::Receiver<u64>)> = OnceLock::new();
@@ -86,16 +91,6 @@ fn get_probe_client() -> &'static Client {
         builder
             .build()
             .expect("Failed to build probe reqwest client")
-    })
-}
-
-fn get_innertube_probe_client() -> &'static Client {
-    INNERTUBE_PROBE_CLIENT.get_or_init(|| {
-        Client::builder()
-            .redirect(Policy::limited(5))
-            .timeout(Duration::from_secs(6))
-            .build()
-            .expect("Failed to build innertube probe reqwest client")
     })
 }
 
@@ -142,6 +137,52 @@ fn put_cached_stream(cache_key: String, data: StreamData) {
             }
         }
         cache.insert(cache_key, (Instant::now(), data));
+    }
+}
+
+fn video_id_cache_key(title: &str, artist: &str) -> Option<String> {
+    let clean_title = title.trim().to_ascii_lowercase();
+    if clean_title.is_empty() {
+        return None;
+    }
+    let clean_artist = artist.trim().to_ascii_lowercase();
+    Some(format!("{}|{}", clean_title, clean_artist))
+}
+
+fn get_cached_video_id(title: &str, artist: &str) -> Option<String> {
+    let key = video_id_cache_key(title, artist)?;
+    let cache_mutex = VIDEO_ID_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut cache) = cache_mutex.lock() {
+        if let Some((at, vid)) = cache.get(&key) {
+            if at.elapsed() < VIDEO_ID_CACHE_TTL && !vid.is_empty() {
+                return Some(vid.clone());
+            }
+        }
+        cache.remove(&key);
+    }
+    None
+}
+
+fn put_cached_video_id(title: &str, artist: &str, video_id: &str) {
+    let trimmed_vid = video_id.trim();
+    if trimmed_vid.is_empty() {
+        return;
+    }
+    let Some(key) = video_id_cache_key(title, artist) else {
+        return;
+    };
+    let cache_mutex = VIDEO_ID_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut cache) = cache_mutex.lock() {
+        if !cache.contains_key(&key) && cache.len() >= VIDEO_ID_CACHE_LIMIT {
+            if let Some(oldest_key) = cache
+                .iter()
+                .min_by_key(|(_, (at, _))| *at)
+                .map(|(k, _)| k.clone())
+            {
+                cache.remove(&oldest_key);
+            }
+        }
+        cache.insert(key, (Instant::now(), trimmed_vid.to_string()));
     }
 }
 
@@ -411,6 +452,12 @@ fn build_stream_data(entry: &Value, audio_url: String, provider: &str, metadata_
         .and_then(|d| d.as_f64())
         .filter(|&d| d > 0.0)
         .or(metadata_duration);
+    let source_page_url = entry
+        .get("webpage_url")
+        .and_then(|u| u.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
 
     StreamData {
         audio_url,
@@ -418,6 +465,7 @@ fn build_stream_data(entry: &Value, audio_url: String, provider: &str, metadata_
         matched_title,
         resolved_duration,
         metadata_duration,
+        source_page_url,
     }
 }
 
@@ -467,52 +515,8 @@ async fn probe_invidious_video(
         matched_title,
         resolved_duration: length_seconds.or(metadata_duration),
         metadata_duration,
+        source_page_url: Some(format!("https://www.youtube.com/watch?v={}", vid)),
     })
-}
-
-async fn probe_innertube_url(
-    url: &str,
-    user_agent: &str,
-    cancel_rx: &mut watch::Receiver<u64>,
-    my_gen: u64,
-) -> Result<bool, &'static str> {
-    if *cancel_rx.borrow() != my_gen {
-        return Err("aborted");
-    }
-
-    let client = get_innertube_probe_client();
-    // Probe with unbounded Range: bytes=0- matching HTML5 <audio> on Android WebView
-    // so PO-token-gated URLs (which 206 on 0-1023 but 403 on 0-) are rejected here.
-    let probe_res = tokio::select! {
-        res = client
-            .get(url)
-            .header(reqwest::header::USER_AGENT, user_agent)
-            .header("Range", "bytes=0-")
-            .send() => res,
-        _ = cancel_rx.wait_for(|g| *g != my_gen) => return Err("aborted"),
-    };
-
-    match probe_res {
-        Ok(resp) => {
-            let status = resp.status();
-            if status == StatusCode::OK || status == StatusCode::PARTIAL_CONTENT {
-                let content_type = resp
-                    .headers()
-                    .get(reqwest::header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                drop(resp);
-                if content_type.starts_with("text/") || content_type.contains("mpegurl") {
-                    return Ok(false);
-                }
-                return Ok(true);
-            }
-            drop(resp);
-            Ok(false)
-        }
-        Err(_) => Ok(false),
-    }
 }
 
 async fn fallback_innertube(
@@ -532,6 +536,8 @@ async fn fallback_innertube(
         .or_else(|| source_url.and_then(extract_youtube_id))
     {
         vid
+    } else if let Some(cached_vid) = get_cached_video_id(title, artist) {
+        cached_vid
     } else {
         let sanitized = sanitize_title_for_search(title);
         let query = format!("{} {} Official Audio", sanitized, artist)
@@ -555,10 +561,15 @@ async fn fallback_innertube(
             .find(|item| !is_preview_clip(Some(item.duration as f64), metadata_duration))
             .or_else(|| songs.first())?;
 
-        extract_innertube_video_id(&chosen.source_page_url)
-            .or_else(|| chosen.id.strip_prefix("yt:").map(ToString::to_string))?
+        let found_vid = extract_innertube_video_id(&chosen.source_page_url)
+            .or_else(|| chosen.id.strip_prefix("yt:").map(ToString::to_string))?;
+        put_cached_video_id(title, artist, &found_vid);
+        found_vid
     };
 
+    // resolve_innertube_stream already performs a single unbounded Range: bytes=0-
+    // probe with MOBILE_WEBVIEW_UA for each candidate profile and is cancelled cleanly
+    // when cancel_rx advances, avoiding a duplicate googlevideo.com round-trip.
     let stream = match tokio::select! {
         res = tokio::time::timeout(Duration::from_secs(10), resolve_innertube_stream(&video_id)) => res,
         _ = cancel_rx.wait_for(|g| *g != my_gen) => return None,
@@ -571,16 +582,14 @@ async fn fallback_innertube(
         return None;
     }
 
-    match probe_innertube_url(&stream.audio_url, &stream.user_agent, cancel_rx, my_gen).await {
-        Ok(true) => Some(StreamData {
-            audio_url: stream.audio_url,
-            provider: stream.provider,
-            matched_title: stream.matched_title,
-            resolved_duration: stream.duration_secs.or(metadata_duration),
-            metadata_duration,
-        }),
-        _ => None,
-    }
+    Some(StreamData {
+        audio_url: stream.audio_url,
+        provider: stream.provider,
+        matched_title: stream.matched_title,
+        resolved_duration: stream.duration_secs.or(metadata_duration),
+        metadata_duration,
+        source_page_url: Some(format!("https://www.youtube.com/watch?v={}", video_id)),
+    })
 }
 
 async fn fallback_invidious(
@@ -597,13 +606,15 @@ async fn fallback_invidious(
 
     let video_id = if let Some(u) = source_url {
         extract_youtube_id(u)
+    } else if let Some(cached_vid) = get_cached_video_id(title, artist) {
+        Some(cached_vid)
     } else {
         let query = format!("{} {}", title, artist).trim().to_string();
         if query.is_empty() {
             return None;
         }
         let search_fut = search_invidious(&query);
-        match tokio::select! {
+        let found = match tokio::select! {
             res = tokio::time::timeout(Duration::from_secs(3), search_fut) => res,
             _ = cancel_rx.wait_for(|g| *g != my_gen) => return None,
         } {
@@ -611,7 +622,11 @@ async fn fallback_invidious(
                 .first()
                 .and_then(|item| extract_youtube_id(&item.source_page_url)),
             _ => None,
+        };
+        if let Some(ref vid) = found {
+            put_cached_video_id(title, artist, vid);
         }
+        found
     }?;
 
     let inv_client = get_invidious_client();
@@ -696,6 +711,13 @@ pub async fn stream_resolve_full_audio(track: Value) -> Result<StreamResponse, S
         });
     }
 
+    let has_ytdlp = resolve_ytdlp().is_some();
+    let semaphore = if has_ytdlp {
+        &YTDLP_SEMAPHORE
+    } else {
+        &INNERTUBE_SEMAPHORE
+    };
+
     let (_fg_guard, _permit, my_gen, mut cancel_rx) = if background {
         if FOREGROUND_INFLIGHT.load(Ordering::SeqCst) > 0 {
             return Ok(StreamResponse {
@@ -704,7 +726,7 @@ pub async fn stream_resolve_full_audio(track: Value) -> Result<StreamResponse, S
                 data: None,
             });
         }
-        let Ok(permit) = YTDLP_SEMAPHORE.try_acquire() else {
+        let Ok(permit) = semaphore.try_acquire() else {
             return Ok(StreamResponse {
                 success: false,
                 reason: Some("aborted".to_string()),
@@ -728,7 +750,7 @@ pub async fn stream_resolve_full_audio(track: Value) -> Result<StreamResponse, S
         let mut cancel_rx = cancel_channel().subscribe();
 
         let permit = tokio::select! {
-            permit = YTDLP_SEMAPHORE.acquire() => permit.map_err(|e| e.to_string())?,
+            permit = semaphore.acquire() => permit.map_err(|e| e.to_string())?,
             _ = cancel_rx.wait_for(|g| *g != my_gen) => {
                 return Ok(StreamResponse {
                     success: false,
@@ -759,7 +781,7 @@ pub async fn stream_resolve_full_audio(track: Value) -> Result<StreamResponse, S
 
     let probe_client = get_probe_client();
 
-    if resolve_ytdlp().is_some() {
+    if has_ytdlp {
         let queries = build_search_queries(title, artist, source_url.as_deref());
 
         for query in &queries {
@@ -796,6 +818,11 @@ pub async fn stream_resolve_full_audio(track: Value) -> Result<StreamResponse, S
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(ToString::to_string);
+                    if let Some(ref url) = discovered_page_url {
+                        if let Some(vid) = extract_innertube_video_id(url).or_else(|| extract_youtube_id(url)) {
+                            put_cached_video_id(title, artist, &vid);
+                        }
+                    }
 
                     if let Some(audio_url) = pick_playable_audio_url(&entry) {
                         match wait_for_stream_ready(probe_client, &audio_url, &mut cancel_rx, my_gen).await {
@@ -1099,6 +1126,16 @@ mod tests {
     #[test]
     fn probe_client_initializes_cleanly() {
         let _ = get_probe_client();
+    }
+
+    #[test]
+    fn video_id_cache_roundtrips_case_insensitively() {
+        put_cached_video_id("Blinding Lights", "The Weeknd", "4NRXx6U8ABQ");
+        assert_eq!(
+            get_cached_video_id("  blinding lights ", "THE WEEKND"),
+            Some("4NRXx6U8ABQ".to_string())
+        );
+        assert_eq!(get_cached_video_id("", "The Weeknd"), None);
     }
 
     #[test]

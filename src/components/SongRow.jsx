@@ -1,6 +1,9 @@
-import React, { memo, useCallback } from 'react';
+import React, { memo, useCallback, useRef } from 'react';
 import { Check, Heart, MoreHorizontal } from 'lucide-react';
 import { formatTime } from '../services/formatTime';
+
+const TOUCH_HINT_DELAY_MS = 90;
+const TOUCH_CANCEL_MOVE_PX = 8;
 
 let lastPointerMoveAt = 0;
 if (typeof window !== 'undefined') {
@@ -18,7 +21,9 @@ if (typeof window !== 'undefined') {
 // prop must stay referentially stable for the memo to hold.
 // onRemove is optional: its presence is what makes the row a playlist row, and
 // it is what puts "Remove from this playlist" in the menu.
-function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, onMenu, onSelect, onHint }) {
+function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, onMenu, onSelect, onHint, onCancelHint }) {
+  const touchStartRef = useRef(null);
+
   // A track without a direct URL is still playable when the resolver is
   // expected to produce one - that is every search result and yt-dlp import.
   const canPlay = Boolean(track.audioUrl) || track.requiresFullAudio === true || Boolean(isOffline);
@@ -49,14 +54,49 @@ function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, on
   const handleEnter = useCallback(() => {
     if (!canPlay) return;
     if (typeof performance !== 'undefined' && performance.now() - lastPointerMoveAt > 150) return;
-    onHint(track);
+    onHint?.(track);
   }, [canPlay, onHint, track]);
+
+  // Pre-warm stream resolution briefly after single-finger touch start so
+  // genuine taps get a head start while scroll gestures cancel before firing.
+  const handleTouchStart = useCallback((event) => {
+    if (!canPlay || !event.touches || event.touches.length !== 1 || event.target.closest?.('button')) {
+      touchStartRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    onHint?.(track, { delayMs: TOUCH_HINT_DELAY_MS });
+  }, [canPlay, onHint, track]);
+
+  const handleTouchMove = useCallback((event) => {
+    const start = touchStartRef.current;
+    if (!start) return;
+    const touch = event.touches?.[0];
+    if (!touch || Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > TOUCH_CANCEL_MOVE_PX) {
+      touchStartRef.current = null;
+      onCancelHint?.();
+    }
+  }, [onCancelHint]);
+
+  const handleTouchCancel = useCallback(() => {
+    touchStartRef.current = null;
+    onCancelHint?.();
+  }, [onCancelHint]);
+
+  const handleTouchEnd = useCallback(() => {
+    touchStartRef.current = null;
+  }, []);
 
   return (
     <div
       className={`song-row${isActive ? ' is-active' : ''}${canPlay ? '' : ' is-unplayable'}`}
       onClick={handleClick}
       onMouseEnter={handleEnter}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchCancel={handleTouchCancel}
+      onTouchEnd={handleTouchEnd}
       aria-current={isActive ? 'true' : undefined}
     >
       <span className="song-index">{index + 1}</span>

@@ -32,7 +32,8 @@ export const resolveFullAudio = async (track) => {
         provider: result.data.provider,
         matchedTitle: result.data.matchedTitle,
         resolvedDuration: Number(result.data.resolvedDuration) || null,
-        metadataDuration: Number(result.data.metadataDuration) || null
+        metadataDuration: Number(result.data.metadataDuration) || null,
+        sourcePageUrl: result.data.sourcePageUrl || null
       }
     };
   } catch (error) {

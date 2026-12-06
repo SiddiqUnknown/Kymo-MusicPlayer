@@ -86,9 +86,21 @@ const SEED_ARTIST_COUNT = 5;
 
 export default function App() {
 
-  // Nothing is loaded and nothing plays until the user picks a track: the
-  // player identity is null on launch rather than seeded with a demo song.
-  const [currentTrack, setCurrentTrack] = useState(null);
+  // Restored synchronously from localStorage when available so the play bar
+  // renders the last played track immediately on launch (in paused state).
+  const [currentTrack, setCurrentTrack] = useState(() => audioPlayer.currentTrack);
+  // Lightweight cold-launch logo draw-in splash ('active' -> 'fading' -> 'done').
+  // Skipped immediately when the user prefers reduced motion.
+  const [introPhase, setIntroPhase] = useState(() => {
+    if (
+      typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return 'done';
+    }
+    return 'active';
+  });
 
   // Navigation & View state
   const [currentView, setCurrentView] = useState('home'); // 'home', 'search', 'library', 'playlist'
@@ -182,9 +194,25 @@ export default function App() {
   // across a search or a playlist change points at rows that are gone.
   const rowMenu = useAddToPlaylistMenu(`${currentView}|${selectedPlaylist?.id || ''}|${searchQuery}`);
   // Shortcuts stay out of the way while a modal owns the keyboard.
-  useKeyboardShortcuts({ enabled: !showImportModal && !showCreatePlaylist && !showDonateModal && !playlistBeingEdited, searchInputRef });
+  useKeyboardShortcuts({ enabled: !showImportModal && !showCreatePlaylist && !showDonateModal && !playlistBeingEdited && !showQueue, searchInputRef });
   // OS media controls and the window title follow the playing track.
 useMediaSession(currentTrack);
+
+  useEffect(() => {
+    if (
+      typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return undefined;
+    }
+    const fadeTimer = setTimeout(() => setIntroPhase('fading'), 730);
+    const doneTimer = setTimeout(() => setIntroPhase('done'), 980);
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(doneTimer);
+    };
+  }, []);
 
   // Records what was actually listened to, which is the only thing the "For You"
   // feed has to work from.
@@ -260,6 +288,10 @@ useMediaSession(currentTrack);
   // happens inside audioPlayer (with next-track prefetch), not in a render.
   useEffect(() => {
     const unsubscribe = audioPlayer.subscribe((event, payload) => {
+      if (event === 'restore') {
+        setCurrentTrack(payload?.currentTrack ?? audioPlayer.currentTrack ?? null);
+        return;
+      }
       if (event !== 'trackchange' && event !== 'resolving') return;
       // `trackchange` hands over the track itself; `resolving` wraps it. Reading
       // `payload.track` for both misses every `trackchange`, so any song that
@@ -275,6 +307,7 @@ useMediaSession(currentTrack);
     });
 
     audioPlayer.setStreamResolver(resolveFullAudio);
+    audioPlayer.hydratePersistedState();
 
     return () => {
       unsubscribe();
@@ -1001,8 +1034,12 @@ const handlePlayPlaylistSong = useCallback((song) => {
   // The pointer resting on a row is the only signal that arrives before the
   // click, and resolving is the slow part of playing a track, so the pointer is
   // the moment to start it.
-  const handleHintTrack = useCallback((song) => {
-    audioPlayer.hintTrack(song);
+  const handleHintTrack = useCallback((song, options) => {
+    audioPlayer.hintTrack(song, options);
+  }, []);
+
+  const handleCancelHint = useCallback(() => {
+    audioPlayer.cancelHint();
   }, []);
 
   // Opening a playlist warms its first track, which is the one "Play All" and
@@ -1256,16 +1293,19 @@ const handlePlayPlaylistSong = useCallback((song) => {
 
 const hasSearchQuery = searchQuery.trim() !== '';
 
-const runSearch = useCallback(async (queryArg) => {
+const runSearch = useCallback(async (queryArg, { recordHistory = false, force = false } = {}) => {
     const query = String(queryArg ?? searchQuery).trim();
-    if (!query || searchStatus === 'loading') return;
+    if (!query) return;
 
-    // After the guard above, so a one-character Enter press is never recorded as
-    // a search that never happened. The Spotify import looks its video up by
-    // calling searchSongs directly, so it never reaches this line and cannot
-    // put "Artist Title" into the history.
+    if (recordHistory) {
+      setSearchHistory(rememberSearch(query));
+    }
+
+    const isSameQuery = query === lastSearchedRef.current;
+    if (!force && searchStatus === 'loading' && (isSameQuery || !recordHistory)) return;
+    if (!force && searchStatus === 'done' && isSameQuery) return;
+
     lastSearchedRef.current = query;
-    setSearchHistory(rememberSearch(query));
 
     const requestId = ++searchRequestRef.current;
     setSearchStatus('loading');
@@ -1285,8 +1325,7 @@ const runSearch = useCallback(async (queryArg) => {
     setSearchStatus('error');
 }, [searchQuery, searchStatus]);
 
-  // Re-running a remembered query. lastSearchedRef is set first so the debounce
-  // effect sees this query as already handled and does not run it a second time.
+  // Re-running a remembered query.
   //
   // Declared after runSearch on purpose: this dependency array is evaluated
   // during render, so naming a `const` before its own initialiser would throw
@@ -1294,13 +1333,13 @@ const runSearch = useCallback(async (queryArg) => {
   const handlePickSearchHistory = useCallback((entry) => {
     setSearchQuery(entry);
     goToView('search');
-    runSearch(entry);
+    runSearch(entry, { recordHistory: true });
   }, [goToView, runSearch]);
 
   const handleRetrySearch = useCallback(() => {
     if (searchQuery.trim()) {
       lastSearchedRef.current = '';
-      runSearch(searchQuery);
+      runSearch(searchQuery, { recordHistory: false, force: true });
     }
   }, [runSearch, searchQuery]);
 
@@ -1308,39 +1347,44 @@ const runSearch = useCallback(async (queryArg) => {
     setSearchHistory(clearSearchHistory());
   }, []);
 
-  // Search-as-you-type. The pause keeps a burst of keystrokes to one yt-dlp run,
-// and waiting out an in-flight search means a query typed while the last one was
-// running is picked up instead of dropped. `lastSearchedRef` is what stops the
-// effect from looping once the search it just ran has finished.
-const INSTANT_SEARCH_MIN = 2;
-const INSTANT_SEARCH_DELAY_MS = 400;
+  // Search-as-you-type. The pause keeps a burst of keystrokes to one lookup,
+  // and waiting out an in-flight search means a query typed while the last one
+  // was running is picked up instead of dropped. `lastSearchedRef` stops the
+  // effect from looping once the search it just ran has finished.
+  const INSTANT_SEARCH_MIN = 2;
+  const INSTANT_SEARCH_DELAY_MS = 400;
 
-useEffect(() => {
-  const query = searchQuery.trim();
-  if (query.length < INSTANT_SEARCH_MIN) return;
-  if (searchStatus === 'loading' || query === lastSearchedRef.current) return;
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (query.length < INSTANT_SEARCH_MIN) return;
+    if (searchStatus === 'loading' || query === lastSearchedRef.current) return;
 
-  const timer = setTimeout(() => {
-    lastSearchedRef.current = query;
-    // Pull the user into the results only from a view that is about browsing;
-    // yanking them out of a playlist they are reading would be rude.
-    if (currentView === 'home' || currentView === 'search') goToView('search');
-    runSearch(query);
-  }, INSTANT_SEARCH_DELAY_MS);
+    const timer = setTimeout(() => {
+      // Pull the user into the results only from a view that is about browsing;
+      // yanking them out of a playlist they are reading would be rude.
+      if (currentView === 'home' || currentView === 'search') goToView('search');
+      runSearch(query, { recordHistory: false });
+    }, INSTANT_SEARCH_DELAY_MS);
 
-  return () => clearTimeout(timer);
-}, [currentView, goToView, runSearch, searchQuery, searchStatus]);
+    return () => clearTimeout(timer);
+  }, [currentView, goToView, runSearch, searchQuery, searchStatus]);
 
-const handleSearchKeyDown = useCallback((event) => {
+  const handleSearchSubmit = useCallback((event) => {
+    event?.preventDefault?.();
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
+    goToView('search');
+    runSearch(trimmed, { recordHistory: true });
+  }, [goToView, runSearch, searchQuery]);
+
+  const handleSearchKeyDown = useCallback((event) => {
     if (event.key === 'Escape') {
       if (searchQuery) handleClearSearch();
       return;
     }
     if (event.key !== 'Enter') return;
-    event.preventDefault();
-    goToView('search');
-    runSearch();
-  }, [goToView, handleClearSearch, runSearch, searchQuery]);
+    handleSearchSubmit(event);
+  }, [handleClearSearch, handleSearchSubmit, searchQuery]);
 
     // Search results are their own queue, and playback starts from the row the
   // user actually clicked rather than the top of the list.
@@ -1632,6 +1676,18 @@ return () => { cancelled = true; };
 
   return (
     <div className={`app-shell${showLyrics ? ' is-immersive' : ''}`}>
+      {introPhase !== 'done' && (
+        <div
+          className={`kymo-intro-splash${introPhase === 'fading' ? ' is-fading' : ''}`}
+          aria-hidden="true"
+        >
+          <div className="kymo-intro-content">
+            <PlayPulseLogo size={76} mode="intro" />
+            <span className="kymo-intro-wordmark">Kymo</span>
+          </div>
+        </div>
+      )}
+
       {/* Ambient backdrop: a rich gradient when idle, tinted by the playing
           track's cover once one is loaded. */}
       <AmbientBackground />
@@ -1676,18 +1732,21 @@ return () => { cancelled = true; };
                   </button>
                 </div>
 
-                <div className={`app-search${hasSearchQuery ? ' has-clear' : ''}`}>
-                  <Search size={16} color="var(--text-muted)" />
+                <form className={`app-search${hasSearchQuery ? ' has-clear' : ''}`} role="search" onSubmit={handleSearchSubmit}>
+                  <Search size={16} color="var(--text-muted)" aria-hidden="true" />
                   <input
                     ref={searchInputRef}
                     type="text"
+                    enterKeyHint="search"
                     placeholder="Search songs, artists..."
+                    aria-label="Search songs and artists"
                     value={searchQuery}
                     onChange={handleSearchChange}
                     onKeyDown={handleSearchKeyDown}
                   />
                   {hasSearchQuery && (
                     <button
+                      type="button"
                       className="app-search-clear"
                       onClick={handleClearSearch}
                       aria-label="Clear search"
@@ -1696,7 +1755,7 @@ return () => { cancelled = true; };
                       <X size={13} />
                     </button>
                   )}
-                </div>
+                </form>
               </div>
 
               {currentView === 'home' && (
@@ -2013,6 +2072,7 @@ return () => { cancelled = true; };
                   onClearHistory={handleClearSearchHistory}
                   onRetry={handleRetrySearch}
                   onHint={handleHintTrack}
+                  onCancelHint={handleCancelHint}
                 />
                )}
 
@@ -2089,6 +2149,7 @@ return () => { cancelled = true; };
                           onMenu={rowMenu.toggleMenu}
                           onSelect={(t) => selectTrack(t, offlineTracks)}
                           onHint={handleHintTrack}
+                          onCancelHint={handleCancelHint}
                         />
                       ))}
                     </div>
@@ -2269,6 +2330,7 @@ isActive={isSameTrack(track, currentTrack)}
                           onMenu={rowMenu.toggleMenu}
                           onSelect={handlePlayPlaylistSong}
                           onHint={handleHintTrack}
+                          onCancelHint={handleCancelHint}
                         />
                       ))}
                     </div>

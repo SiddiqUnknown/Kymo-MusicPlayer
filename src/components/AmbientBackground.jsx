@@ -109,6 +109,7 @@ export default function AmbientBackground() {
 
     const unsubscribe = audioPlayer.subscribe((event, payload) => {
       if (event === 'trackchange') applyFor(payload);
+      else if (event === 'restore') applyFor(payload?.currentTrack ?? audioPlayer.currentTrack);
     });
 
     if (audioPlayer.currentTrack) applyFor(audioPlayer.currentTrack);

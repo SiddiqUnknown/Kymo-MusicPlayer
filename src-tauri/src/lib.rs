@@ -10,7 +10,8 @@ use commands::spotify::{
     spotify_fetch_track,
 };
 use commands::storage::{
-    listen_history_load, listen_history_save, playlists_load, playlists_save,
+    listen_history_load, listen_history_save, playback_state_load, playback_state_save,
+    playlists_load, playlists_save,
 };
 use commands::stream::stream_resolve_full_audio;
 use commands::tools::{shell_open_external, tools_status};
@@ -40,6 +41,10 @@ pub fn run() {
             if let Ok(dir) = app.path().app_data_dir() {
                 commands::storage::init_storage_dir(dir);
             }
+
+            tauri::async_runtime::spawn(async {
+                services::innertube::warm_visitor_data().await;
+            });
 
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -230,6 +235,8 @@ pub fn run() {
             playlists_save,
             listen_history_load,
             listen_history_save,
+            playback_state_load,
+            playback_state_save,
             offline_load,
             offline_download,
             offline_delete,

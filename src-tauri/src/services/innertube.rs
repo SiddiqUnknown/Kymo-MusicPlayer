@@ -28,6 +28,7 @@ const VISITOR_DATA_TTL: Duration = Duration::from_secs(30 * 60);
 static API_CLIENT: OnceLock<Client> = OnceLock::new();
 static DOWNLOAD_CLIENT: OnceLock<Client> = OnceLock::new();
 static VISITOR_DATA_CACHE: OnceLock<Mutex<Option<(Instant, String)>>> = OnceLock::new();
+static LAST_WORKING_PROFILE: OnceLock<Mutex<Option<&'static str>>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 pub struct InnerTubeStream {
@@ -479,6 +480,35 @@ fn player_client_profiles() -> Vec<PlayerClientProfile> {
     ]
 }
 
+fn ordered_player_client_profiles() -> Vec<PlayerClientProfile> {
+    let mut profiles = player_client_profiles();
+    let preferred_tag = LAST_WORKING_PROFILE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|g| *g);
+
+    if let Some(tag) = preferred_tag {
+        if let Some(pos) = profiles.iter().position(|p| p.tag == tag) {
+            if pos > 0 {
+                let preferred = profiles.remove(pos);
+                profiles.insert(0, preferred);
+            }
+        }
+    }
+    profiles
+}
+
+fn remember_working_profile(tag: &'static str) {
+    if let Ok(mut guard) = LAST_WORKING_PROFILE.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some(tag);
+    }
+}
+
+pub async fn warm_visitor_data() {
+    let _ = get_visitor_data().await;
+}
+
 async fn get_visitor_data() -> Option<String> {
     let cache = VISITOR_DATA_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = cache.lock() {
@@ -607,7 +637,7 @@ pub async fn resolve_innertube_stream(video_id: &str) -> Result<InnerTubeStream,
     let visitor_data = get_visitor_data().await;
     let mut last_err = "innertube-no-client-succeeded".to_string();
 
-    for profile in player_client_profiles() {
+    for profile in ordered_player_client_profiles() {
         let data = match request_player_json(vid, &profile, visitor_data.as_deref()).await {
             Ok(v) => v,
             Err(e) => {
@@ -675,6 +705,8 @@ pub async fn resolve_innertube_stream(video_id: &str) -> Result<InnerTubeStream,
             last_err = format!("{}:stream-probe-rejected", profile.tag);
             continue;
         }
+
+        remember_working_profile(profile.tag);
 
         return Ok(InnerTubeStream {
             audio_url,
@@ -842,7 +874,7 @@ pub async fn fetch_youtube_url_tracks(raw_url: &str) -> Result<Value, String> {
 
     if let Some(vid) = extract_youtube_id(trimmed) {
         let visitor_data = get_visitor_data().await;
-        let profiles = player_client_profiles();
+        let profiles = ordered_player_client_profiles();
         let mut details: Option<Value> = None;
         for profile in &profiles {
             if let Ok(resp) = request_player_json(&vid, profile, visitor_data.as_deref()).await {
@@ -1196,6 +1228,18 @@ mod tests {
         assert_eq!(tracks[0]["duration"], 204);
         assert_eq!(tracks[1]["id"], "yt:def87654321");
         assert_eq!(tracks[1]["duration"], 250);
+    }
+
+    #[test]
+    fn ordered_profiles_promotes_last_working_profile_first() {
+        remember_working_profile("ios");
+        let ordered = ordered_player_client_profiles();
+        assert_eq!(ordered[0].tag, "ios");
+        assert_eq!(ordered.len(), 3);
+        // Reset back to default first profile so other tests stay deterministic.
+        remember_working_profile("visionos");
+        let reset = ordered_player_client_profiles();
+        assert_eq!(reset[0].tag, "visionos");
     }
 
     #[test]

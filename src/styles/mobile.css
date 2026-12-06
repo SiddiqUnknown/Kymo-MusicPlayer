@@ -1545,8 +1545,24 @@
   }
 
   .queue-panel-row {
-    min-height: 58px;
-    padding: 8px 10px;
+    min-height: 60px;
+    padding: 6px 8px;
+    gap: 4px;
+  }
+
+  .queue-panel-track-btn {
+    min-height: 44px;
+    gap: 10px;
+    padding: 2px 4px 2px 2px;
+  }
+
+  .queue-panel-cover {
+    width: 44px;
+    height: 44px;
+  }
+
+  .queue-panel-actions {
+    gap: 0;
   }
 
   .queue-panel-row .btn-icon {
@@ -1554,6 +1570,7 @@
     height: 44px;
     min-width: 44px;
     min-height: 44px;
+    padding: 0;
   }
 
   /* ── Context Menus (TrackMenu & AddToPlaylistMenu) as Liquid Glass Sheet ── */
