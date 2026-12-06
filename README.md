@@ -4,14 +4,14 @@
 
 **A lightweight, open-source music player for Android & Desktop built with Tauri v2, Rust, and React — featuring Apple Music–inspired Liquid Glass UI, Spotify/YouTube playlist import, synced lyrics, offline downloads, and background playback.**
 
-[![GitHub Stars](https://img.shields.io/github/stars/SiddiqUnknown/Siddtify-MusicPlayer?style=for-the-badge&logo=github&color=22c55e)](https://github.com/SiddiqUnknown/Siddtify-MusicPlayer/stargazers)
-[![Latest Release](https://img.shields.io/github/v/release/SiddiqUnknown/Siddtify-MusicPlayer?style=for-the-badge&logo=android&label=Android%20APK&color=0ea5e9)](https://github.com/SiddiqUnknown/Siddtify-MusicPlayer/releases/latest)
+[![GitHub Stars](https://img.shields.io/github/stars/SiddiqUnknown/Kymo-MusicPlayer?style=for-the-badge&logo=github&color=22c55e)](https://github.com/SiddiqUnknown/Kymo-MusicPlayer/stargazers)
+[![Latest Release](https://img.shields.io/github/v/release/SiddiqUnknown/Kymo-MusicPlayer?style=for-the-badge&logo=android&label=Android%20APK&color=0ea5e9)](https://github.com/SiddiqUnknown/Kymo-MusicPlayer/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-a855f7?style=for-the-badge)](LICENSE)
 [![Support on Saweria](https://img.shields.io/badge/Support-Saweria-f59e0b?style=for-the-badge&logo=buymeacoffee&logoColor=white)](https://saweria.co/SiddiqNakKaya)
 
 <br />
 
-**[Download Latest Android APK](https://github.com/SiddiqUnknown/Siddtify-MusicPlayer/releases/latest)** · **[Report a Bug](https://github.com/SiddiqUnknown/Siddtify-MusicPlayer/issues)** · **[Support the Project](https://saweria.co/SiddiqNakKaya)**
+**[Download Latest Android APK](https://github.com/SiddiqUnknown/Kymo-MusicPlayer/releases/latest)** · **[Report a Bug](https://github.com/SiddiqUnknown/Kymo-MusicPlayer/issues)** · **[Support the Project](https://saweria.co/SiddiqNakKaya)**
 
 </div>
 
@@ -31,7 +31,7 @@
 
 ## Download (Android)
 
-1. Open the **[Latest Release](https://github.com/SiddiqUnknown/Siddtify-MusicPlayer/releases/latest)** page on your Android device (ARM64 / `aarch64`).
+1. Open the **[Latest Release](https://github.com/SiddiqUnknown/Kymo-MusicPlayer/releases/latest)** page on your Android device (ARM64 / `aarch64`).
 2. Download **`Kymo-arm64-release.apk`** and install it.
 3. Grant **Notifications** permission on first launch for lockscreen controls and background playback.
 4. Future releases notify you directly inside the app with a one-tap **Perbarui** prompt.

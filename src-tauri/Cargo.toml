@@ -1,13 +1,13 @@
 [package]
-name = "siddtify"
+name = "kymo"
 version = "1.0.0"
-description = "SiddTify - Custom Spotify-like Desktop Music Player"
+description = "Kymo - Lightweight Cross-Platform Music Player"
 authors = ["siddi"]
 license = "MIT"
 edition = "2021"
 
 [lib]
-name = "siddtify_lib"
+name = "kymo_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

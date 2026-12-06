@@ -583,7 +583,7 @@ async fn fetch_playlist_via_web_player(app: &AppHandle, playlist_id: &str) -> Re
 
     let label = format!("spotify-sync-{}", nonce);
     let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(target_url))
-        .title("SiddTify Spotify Sync")
+        .title("Kymo Spotify Sync")
         .visible(false)
         .inner_size(1200.0, 800.0)
         .data_directory(spotify_webview_dir())
@@ -1079,7 +1079,7 @@ pub async fn spotify_connect(app: AppHandle) -> Result<Value, String> {
 
     let label = format!("spotify-login-{}", nonce);
     let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(login_url))
-        .title("Connect Spotify Account - SiddTify")
+        .title("Connect Spotify Account - Kymo")
         .inner_size(520.0, 740.0)
         .data_directory(spotify_webview_dir())
         .initialization_script(&init_script)

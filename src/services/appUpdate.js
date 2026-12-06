@@ -1,6 +1,6 @@
 import { BUILD_NUMBER } from './buildNumber';
 
-const LATEST_RELEASE_URL = 'https://api.github.com/repos/SiddiqUnknown/Siddtify-MusicPlayer/releases/latest';
+const LATEST_RELEASE_URL = 'https://api.github.com/repos/SiddiqUnknown/Kymo-MusicPlayer/releases/latest';
 const isAndroid = () => typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
 
 /**

@@ -1,8 +1,8 @@
 {
-  "name": "siddtify",
+  "name": "kymo",
   "version": "1.0.0",
-  "description": "SiddTify - Custom Spotify-like Desktop Music Player (Tauri)",
-  "productName": "SiddTify",
+  "description": "Kymo - Lightweight Cross-Platform Music Player (Tauri)",
+  "productName": "Kymo",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
