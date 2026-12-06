@@ -12,19 +12,83 @@ export function isYoutubeUrl(url) {
 }
 
 /**
- * A live stream has two addresses: /live/ID and /watch?v=ID. They are the same
- * video, and the second is the one every other part of the app uses - the
- * resolver, the cache key, the identity of a track. So the link is rewritten to
- * that form before anything looks at it, and the two forms of the same
- * broadcast do not become two imports.
+ * Normalizes YouTube video addresses (/live/ID, /shorts/ID, youtu.be/ID,
+ * m.youtube.com/watch?v=ID) to the canonical watch URL so every other part of
+ * the app (resolver, cache key, deduplication, identity) speaks one form.
  */
 export function normalizeYoutubeUrl(url) {
   const raw = String(url || '').trim();
   if (!raw) return raw;
-  const match = raw.match(/^(?:https?:\/\/)?(?:www\.|m\.)?youtube\.com\/live\/([A-Za-z0-9_-]+)/i);
-  if (!match) return raw;
-  // The tracking parameter that follows the id goes with it.
-  return `https://www.youtube.com/watch?v=${match[1]}`;
+
+  const liveOrShorts = raw.match(
+    /^(?:https?:\/\/)?(?:www\.|m\.)?youtube\.com\/(?:live|shorts)\/([A-Za-z0-9_-]+)/i
+  );
+  if (liveOrShorts) {
+    return `https://www.youtube.com/watch?v=${liveOrShorts[1]}`;
+  }
+
+  const shortLink = raw.match(/^(?:https?:\/\/)?youtu\.be\/([A-Za-z0-9_-]+)/i);
+  if (shortLink) {
+    return `https://www.youtube.com/watch?v=${shortLink[1]}`;
+  }
+
+  try {
+    const withScheme = /^(?:www\.|m\.)?youtube\.com\//i.test(raw) ? `https://${raw}` : raw;
+    const parsed = new URL(withScheme);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com') {
+      if (parsed.pathname === '/watch') {
+        const videoId = parsed.searchParams.get('v')?.trim();
+        if (videoId) {
+          return `https://www.youtube.com/watch?v=${videoId}`;
+        }
+      }
+      if (parsed.pathname === '/playlist') {
+        const listId = parsed.searchParams.get('list')?.trim();
+        if (listId) {
+          return `https://www.youtube.com/playlist?list=${listId}`;
+        }
+      }
+    }
+  } catch {
+    // Non-URL strings pass through untouched.
+  }
+
+  return raw;
+}
+
+/**
+ * Splits pasted text containing one or more playlist/video URLs separated by
+ * newlines, whitespace, or commas into unique normalized URLs.
+ */
+export function extractImportUrls(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return [];
+
+  const tokens = raw.split(/[\s,]+/);
+  const seen = new Set();
+  const urls = [];
+
+  for (const part of tokens) {
+    const cleaned = part.replace(/^[<("'[]+|[>)"'\];]+$/g, '').trim();
+    if (!cleaned) continue;
+
+    let candidate = cleaned;
+    if (/^(?:(?:www\.|m\.)?youtube\.com\/|youtu\.be\/|open\.spotify\.com\/)/i.test(candidate)) {
+      candidate = `https://${candidate}`;
+    }
+
+    if (!/^https?:\/\//i.test(candidate) && !/^spotify:/i.test(candidate)) {
+      continue;
+    }
+
+    const normalized = normalizeYoutubeUrl(candidate);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    urls.push(normalized);
+  }
+
+  return urls;
 }
 
 export function detectSource(url) {

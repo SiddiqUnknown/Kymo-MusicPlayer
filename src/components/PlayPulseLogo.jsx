@@ -17,10 +17,11 @@ function readPlaybackPhase() {
  * Modes:
  * - "live" (default): subscribes locally to audioPlayer for playback-synced
  *   wave flow (idle / playing / resolving) without re-rendering parents.
- * - "intro": plays a one-shot left-to-right stroke draw-in animation on mount.
+ * - "intro": GPU-composited left-to-right cover-veil reveal (zero per-frame
+ *   SVG stroke-dashoffset repainting on Android WebView).
  * - "static": renders the still waveform mark.
  */
-function PlayPulseLogo({ size = 32, mode = 'live', className = '' }) {
+function PlayPulseLogo({ size = 32, mode = 'live', animate = true, className = '' }) {
   const [livePhase, setLivePhase] = useState(() => (mode === 'live' ? readPlaybackPhase() : 'idle'));
 
   useEffect(() => {
@@ -49,6 +50,42 @@ function PlayPulseLogo({ size = 32, mode = 'live', className = '' }) {
       }
     });
   }, [mode]);
+
+  if (mode === 'intro') {
+    return (
+      <div
+        className={`kymo-intro-logo-wrap${animate ? ' is-active' : ''}${className ? ` ${className}` : ''}`}
+        style={{ width: size, height: size }}
+        aria-hidden="true"
+      >
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 100 100"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className="kymo-logo is-intro"
+          data-state="intro"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <rect width="100" height="100" rx="24" fill="#0b0b0b" />
+          <g transform="translate(-4 0)">
+            <path
+              className="kymo-logo-path-base"
+              d={WAVE_PATH}
+              pathLength="100"
+              stroke="#ffffff"
+              strokeWidth="6.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </g>
+        </svg>
+        <span className="kymo-intro-veil" aria-hidden="true" />
+      </div>
+    );
+  }
 
   const visualState = mode === 'live' ? livePhase : mode;
   const showFlow = visualState === 'playing' || visualState === 'resolving';

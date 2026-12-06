@@ -1635,7 +1635,9 @@
 
   .create-playlist-form input,
   .edit-playlist-description,
-  .import-modal-card input {
+  .import-modal-card input,
+  .import-modal-card textarea,
+  .import-modal-card select {
     font-size: 16px !important;
     min-height: 44px;
   }

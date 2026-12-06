@@ -105,6 +105,53 @@ export function addSongToPlaylist(playlists, playlistId, song) {
 }
 
 /**
+ * Appends a batch of songs to an existing playlist immutably, sanitizing each
+ * track and skipping duplicates (both against existing songs and within the
+ * incoming batch). Adopts the first song's cover if the playlist has none yet.
+ *
+ * @returns {{playlists: object[], addedCount: number, skippedCount: number, playlist: object|null}}
+ */
+export function addSongsToPlaylist(playlists, playlistId, songs) {
+  const incoming = Array.isArray(songs) ? songs : [];
+  const existing = playlists.find((playlist) => playlist?.id === playlistId);
+  if (!existing || incoming.length === 0) {
+    return { playlists, addedCount: 0, skippedCount: 0, playlist: existing || null };
+  }
+
+  const existingSongs = Array.isArray(existing.songs) ? existing.songs : [];
+  const seenIds = new Set(existingSongs.map((entry) => entry?.id).filter(Boolean));
+  const toAdd = [];
+  let skippedCount = 0;
+
+  for (const song of incoming) {
+    if (!song?.id || seenIds.has(song.id) || containsSong(existing, song)) {
+      skippedCount += 1;
+      continue;
+    }
+    seenIds.add(song.id);
+    toAdd.push(sanitizeTrackForStorage(song));
+  }
+
+  if (toAdd.length === 0) {
+    return { playlists, addedCount: 0, skippedCount, playlist: existing };
+  }
+
+  const firstAddedCover = toAdd.find((entry) => typeof entry?.cover === 'string' && entry.cover.trim())?.cover;
+  const updated = {
+    ...existing,
+    songs: [...existingSongs, ...toAdd],
+    cover: playlistCover(existing) || firstAddedCover || existing.cover
+  };
+
+  return {
+    playlists: playlists.map((playlist) => (playlist?.id === playlistId ? updated : playlist)),
+    addedCount: toAdd.length,
+    skippedCount,
+    playlist: updated
+  };
+}
+
+/**
  * Whether a playlist already holds a song. This is what drives the heart state,
  * so it matches addSongToPlaylist's own notion of membership: same track id.
  */

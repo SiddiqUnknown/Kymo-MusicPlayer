@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Coffee, Download, Loader2, Music, Play, Plus, PlusSquare, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { ChevronLeft, Coffee, Download, ListPlus, Loader2, Music, Play, Plus, PlusSquare, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import Sidebar from './components/Sidebar';
 import PlayPulseLogo from './components/PlayPulseLogo';
 import ImportModal from './components/ImportModal';
@@ -41,14 +41,16 @@ import {
   describeImportFailure
 } from './services/ipcBridge';
 import { loadPlaylists, savePlaylists, describeLoadFailure, describeSaveFailure } from './services/playlistStore';
-import { detectSource, extractSpotifyTrackId } from './services/playlistParser.mjs';
+import { detectSource, extractImportUrls, extractSpotifyTrackId } from './services/playlistParser.mjs';
 import { audioPlayer } from './services/audioPlayer';
+import { sanitizeTrackForStorage } from './services/streamUrl';
 import { backfillCovers, dropPlaylistCoverArt, downsizeCoverUrl, lookupArtwork, youtubeThumbnail, youtubeWatchUrl } from './services/coverLookup';
 
 import { isSameTrack } from './services/trackIdentity';
 import {
   LIKED_SONGS_ID,
   addSongToPlaylist,
+  addSongsToPlaylist,
   createPlaylist,
   findPlaylistBySourceUrl,
   isSongInPlaylist,
@@ -89,7 +91,7 @@ export default function App() {
   // Restored synchronously from localStorage when available so the play bar
   // renders the last played track immediately on launch (in paused state).
   const [currentTrack, setCurrentTrack] = useState(() => audioPlayer.currentTrack);
-  // Lightweight cold-launch logo draw-in splash ('active' -> 'fading' -> 'done').
+  // Lightweight cold-launch logo reveal splash ('waiting' -> 'active' -> 'fading' -> 'done').
   // Skipped immediately when the user prefers reduced motion.
   const [introPhase, setIntroPhase] = useState(() => {
     if (
@@ -99,8 +101,9 @@ export default function App() {
     ) {
       return 'done';
     }
-    return 'active';
+    return 'waiting';
   });
+  const introBlocking = introPhase === 'waiting' || introPhase === 'active';
 
   // Navigation & View state
   const [currentView, setCurrentView] = useState('home'); // 'home', 'search', 'library', 'playlist'
@@ -183,6 +186,9 @@ export default function App() {
   // Modal Edit Playlist state, holding the playlist being edited
   const [playlistBeingEdited, setPlaylistBeingEdited] = useState(null);
   const [importUrl, setImportUrl] = useState('');
+  const [importTargetMode, setImportTargetMode] = useState('new');
+  const [importTargetPlaylistId, setImportTargetPlaylistId] = useState('');
+  const [importPlaylistName, setImportPlaylistName] = useState('');
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [importStatusText, setImportStatusText] = useState('');
@@ -206,11 +212,30 @@ useMediaSession(currentTrack);
     ) {
       return undefined;
     }
-    const fadeTimer = setTimeout(() => setIntroPhase('fading'), 730);
-    const doneTimer = setTimeout(() => setIntroPhase('done'), 980);
+    let raf1 = 0;
+    let raf2 = 0;
+    let fadeTimer = null;
+    let doneTimer = null;
+
+    const startReveal = () => {
+      setIntroPhase('active');
+      fadeTimer = setTimeout(() => setIntroPhase('fading'), 650);
+      doneTimer = setTimeout(() => setIntroPhase('done'), 890);
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(startReveal);
+      });
+    } else {
+      startReveal();
+    }
+
     return () => {
-      clearTimeout(fadeTimer);
-      clearTimeout(doneTimer);
+      if (raf1 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf1);
+      if (raf2 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf2);
+      if (fadeTimer) clearTimeout(fadeTimer);
+      if (doneTimer) clearTimeout(doneTimer);
     };
   }, []);
 
@@ -385,11 +410,15 @@ useMediaSession(currentTrack);
   }, []);
 
 
-  // External tool availability (yt-dlp, Spotify token)
+  // External tool availability (yt-dlp, Spotify token) — deferred until the
+  // cold-launch splash finishes so Android WebView holds a steady 60fps.
+  const toolStatusFetchedRef = useRef(false);
   useEffect(() => {
+    if (introBlocking || toolStatusFetchedRef.current) return undefined;
     let cancelled = false;
     Promise.all([getToolStatus(), getSpotifyAuthStatus()]).then(([status, spotifyAuth]) => {
       if (cancelled) return;
+      toolStatusFetchedRef.current = true;
       if (!status?.success) {
         setToolStatus(prev => ({
           ...prev,
@@ -408,10 +437,16 @@ useMediaSession(currentTrack);
         loaded: true
       });
     }).catch(() => {
-      if (!cancelled) setToolStatus(prev => ({ ...prev, loaded: true }));
+      if (!cancelled) {
+        toolStatusFetchedRef.current = true;
+        setToolStatus(prev => ({ ...prev, loaded: true }));
+      }
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [introBlocking]);
+
+  const loadedPlaylistsRef = useRef(null);
+  const coverPassDoneRef = useRef(false);
 
   // Restore the saved library on launch so imported playlists are already in
   // the sidebar and library without being imported again.
@@ -434,21 +469,9 @@ useMediaSession(currentTrack);
             : []
         }));
         // May legitimately be empty: the user deleted every playlist.
+        loadedPlaylistsRef.current = cleaned;
         setPlaylists(cleaned);
         setPlaylistsStatus('loaded');
-
-// Playlists saved before per-track artwork existed still point at the
-        // playlist cover, and covers saved before the app requested thumbnails
-        // the size it draws are oversized. Both are fixed in one pass, then
-        // persisted by the effect below.
-        fillMissingCovers(cleaned).then(({ playlists: next, filled, stripped, downsized }) => {
-          if (!cancelled && (filled > 0 || stripped > 0 || downsized > 0)) {
-            setPlaylists((current) => {
-              if (current === cleaned) return next;
-              return current;
-            });
-          }
-        });
         return;
       }
 
@@ -536,6 +559,24 @@ useMediaSession(currentTrack);
     }
     return { playlists: next, filled, stripped, downsized };
   }, []);
+
+  // Run the one-time legacy cover cleanup/backfill pass after the intro splash
+  // finishes so startup animation stays completely free of network/CPU work.
+  useEffect(() => {
+    if (introBlocking || playlistsStatus !== 'loaded' || coverPassDoneRef.current) return undefined;
+    const cleaned = loadedPlaylistsRef.current;
+    if (!cleaned) return undefined;
+
+    let cancelled = false;
+    fillMissingCovers(cleaned).then(({ playlists: next, filled, stripped, downsized }) => {
+      if (cancelled) return;
+      coverPassDoneRef.current = true;
+      if (filled > 0 || stripped > 0 || downsized > 0) {
+        setPlaylists((current) => (current === cleaned ? next : current));
+      }
+    });
+    return () => { cancelled = true; };
+  }, [fillMissingCovers, introBlocking, playlistsStatus]);
 
   // Single owner of library writes. `selectedPlaylist` is a stored object rather
   // than a view derived from `playlists`, so any write that touches it has to
@@ -719,12 +760,24 @@ useMediaSession(currentTrack);
     };
   }, []);
 
-  const handleShowImportModal = useCallback(() => {
+  const openImportModalForPlaylist = useCallback((playlistId = null) => {
     // Wait for the store to settle: an import that lands first would otherwise
     // be overwritten by the library read.
     if (playlistsStatus === 'loading') return;
+    if (playlistId) {
+      setImportTargetMode('existing');
+      setImportTargetPlaylistId(playlistId);
+    } else {
+      setImportTargetMode('new');
+      setImportTargetPlaylistId(playlists[0]?.id || '');
+    }
+    setImportPlaylistName('');
     setShowImportModal(true);
-  }, [playlistsStatus]);
+  }, [playlists, playlistsStatus]);
+
+  const handleShowImportModal = useCallback(() => {
+    openImportModalForPlaylist(null);
+  }, [openImportModalForPlaylist]);
 
   // Creating is also a library write, so it waits for the same reason.
   const handleOpenCreatePlaylist = useCallback(() => {
@@ -851,6 +904,7 @@ useMediaSession(currentTrack);
   // away, so only the ids iTunes has to recognise are looked up.
   const [artworkById, setArtworkById] = useState({});
   useEffect(() => {
+    if (introBlocking) return undefined;
     const missing = recentBase.filter((track) => (
       !track.cover
       && !youtubeThumbnail(track.id)
@@ -870,7 +924,7 @@ useMediaSession(currentTrack);
     });
 
     return () => { cancelled = true; };
-  }, [recentBase, artworkById]);
+  }, [recentBase, artworkById, introBlocking]);
 
   // The recent tracks, with the artwork on the track itself.
   //
@@ -1063,6 +1117,9 @@ const handlePlayPlaylistSong = useCallback((song) => {
   const closeImportModal = useCallback(() => {
     setShowImportModal(false);
     setImportUrl('');
+    setImportTargetMode('new');
+    setImportTargetPlaylistId('');
+    setImportPlaylistName('');
     setImportProgress(0);
     setImportStatusText('');
     setImportError('');
@@ -1205,74 +1262,267 @@ const handlePlayPlaylistSong = useCallback((song) => {
     }
   }, [commitLibraryChange, fetchAndPreparePlaylist, playlists, resyncingPlaylistId]);
 
+  const resolveSpotifyTrackForImport = useCallback(async (url) => {
+    const meta = await fetchSpotifyTrack(url);
+    if (!meta.success) {
+      return {
+        success: false,
+        error: TRACK_IMPORT_FAILURE_MESSAGES[meta.reason] || `Import failed (${meta.reason}).`
+      };
+    }
+    const query = [meta.track.artist, meta.track.title].filter(Boolean).join(' ');
+    const found = await searchSongs(query);
+    const match = found.success ? found.results[0] : null;
+    if (!match) {
+      return {
+        success: false,
+        error: TRACK_IMPORT_FAILURE_MESSAGES['search-failed']
+      };
+    }
+    const song = {
+      ...match,
+      artist: match.artist || meta.track.artist || 'Unknown Artist',
+      cover: meta.track.cover || match.cover
+    };
+    return {
+      success: true,
+      data: {
+        name: song.title,
+        owner: song.artist,
+        cover: song.cover,
+        description: 'Imported from Spotify',
+        source: 'Spotify',
+        via: 'spotify-oembed',
+        tracks: [song]
+      }
+    };
+  }, []);
+
   const handleImportSubmit = useCallback(async (event) => {
     event.preventDefault();
-    const url = importUrl.trim();
-    if (!url || importing) return;
+    if (importing) return;
 
-    // A track link is a single song, not a playlist: it is looked up on YouTube
-    // and played, rather than appended to the library as a new list.
-    if (extractSpotifyTrackId(url)) {
-      await importTrackLink(url);
+    const urls = extractImportUrls(importUrl);
+    if (urls.length === 0) {
+      setImportError('Paste at least one valid playlist or video link.');
       return;
     }
 
-    const existing = findPlaylistBySourceUrl(playlists, url);
+    const customName = importPlaylistName.trim();
+    const isExistingTarget = importTargetMode === 'existing' && playlists.length > 0;
+
+    // Single Spotify track link with no playlist destination keeps instant-play behavior.
+    if (urls.length === 1 && !isExistingTarget && !customName && extractSpotifyTrackId(urls[0])) {
+      await importTrackLink(urls[0]);
+      return;
+    }
+
+    // Single non-Spotify-track link targeting a brand-new playlist with default naming
+    // preserves existing re-sync-by-sourceUrl behavior.
+    if (urls.length === 1 && !isExistingTarget && !customName && !extractSpotifyTrackId(urls[0])) {
+      const url = urls[0];
+      const existing = findPlaylistBySourceUrl(playlists, url);
+      setImporting(true);
+      setImportError('');
+
+      const outcome = await fetchAndPreparePlaylist(url, (pct, text) => {
+        setImportProgress(pct);
+        setImportStatusText(text);
+      });
+
+      if (!outcome.success) {
+        console.warn('[Import] Import failed:', outcome.result.reason, outcome.result.message);
+        setImporting(false);
+        setImportProgress(0);
+        setImportStatusText('');
+        setImportError(describeImportFailure(outcome.result));
+        return;
+      }
+
+      const { importedData } = outcome;
+      let targetPlaylist;
+      if (existing) {
+        const refreshed = refreshImportedPlaylist(playlists, existing.id, importedData, url);
+        commitLibraryChange(refreshed.playlists, existing.id);
+        targetPlaylist = refreshed.playlist || existing;
+        showToast(`Re-synced "${targetPlaylist.name}" (${targetPlaylist.songs.length} songs)`);
+      } else {
+        const importCount = playlists.filter(pl => pl.sourceUrl).length + 1;
+        targetPlaylist = {
+          id: `imported-${Date.now()}-${importCount}`,
+          name: importedData.name || `${importedData.source} Playlist ${importCount}`,
+          owner: importedData.owner,
+          cover: importedData.cover,
+          description: importedData.description || `Imported from ${importedData.source}`,
+          songs: importedData.songs,
+          trackTotal: importedData.trackTotal,
+          tracksTruncated: importedData.tracksTruncated === true,
+          sourceTrackLimit: importedData.sourceTrackLimit,
+          source: importedData.source,
+          sourceUrl: importedData.sourceUrl || url,
+          importedVia: importedData.via
+        };
+        setPlaylists(prev => [...prev, targetPlaylist]);
+      }
+
+      setImporting(false);
+      closeImportModal();
+      openPlaylist(targetPlaylist);
+      return;
+    }
+
+    // Multi-URL batch import, custom-named playlist creation, or appending to an existing playlist.
     setImporting(true);
     setImportError('');
+    setImportProgress(5);
 
-    const outcome = await fetchAndPreparePlaylist(url, (pct, text) => {
-      setImportProgress(pct);
-      setImportStatusText(text);
-    });
+    const mergedTracks = [];
+    const seenTrackIds = new Set();
+    let batchDuplicates = 0;
+    let failedCount = 0;
+    let firstError = '';
+    let firstMeta = null;
 
-    if (!outcome.success) {
-      console.warn('[Import] Import failed:', outcome.result.reason, outcome.result.message);
+    for (let i = 0; i < urls.length; i += 1) {
+      const currentUrl = urls[i];
+      const basePct = Math.round(((i) / urls.length) * 80) + 5;
+      setImportProgress(basePct);
+      setImportStatusText(
+        urls.length > 1
+          ? `Importing ${i + 1} of ${urls.length}...`
+          : `Fetching ${detectSource(currentUrl)} metadata...`
+      );
+
+      let tracks = [];
+      let meta = null;
+      let errMsg = '';
+
+      if (extractSpotifyTrackId(currentUrl)) {
+        const resolved = await resolveSpotifyTrackForImport(currentUrl);
+        if (resolved.success) {
+          tracks = resolved.data.tracks;
+          meta = resolved.data;
+        } else {
+          errMsg = resolved.error;
+        }
+      } else {
+        let parsed;
+        try {
+          parsed = await parsePlaylist(currentUrl);
+        } catch (error) {
+          parsed = { success: false, reason: 'bridge-threw', message: error?.message };
+        }
+        if (parsed.success) {
+          tracks = parsed.data.tracks || [];
+          meta = { ...parsed.data, source: detectSource(currentUrl) };
+        } else {
+          errMsg = describeImportFailure(parsed);
+        }
+      }
+
+      if (errMsg || tracks.length === 0) {
+        failedCount += 1;
+        if (!firstError) firstError = errMsg || 'No playable tracks found for link.';
+        continue;
+      }
+
+      if (!firstMeta && meta) firstMeta = meta;
+      for (const track of tracks) {
+        if (!track?.id) continue;
+        if (seenTrackIds.has(track.id)) {
+          batchDuplicates += 1;
+          continue;
+        }
+        seenTrackIds.add(track.id);
+        mergedTracks.push(sanitizeTrackForStorage(track));
+      }
+    }
+
+    if (mergedTracks.length === 0) {
       setImporting(false);
       setImportProgress(0);
       setImportStatusText('');
-      setImportError(describeImportFailure(outcome.result));
+      setImportError(firstError || 'Could not import any tracks from those links.');
       return;
     }
 
-    const { importedData } = outcome;
+    setImportProgress(90);
+    setImportStatusText(`Preparing ${mergedTracks.length} track${mergedTracks.length === 1 ? '' : 's'}...`);
+    const { tracks: coveredSongs } = await backfillCovers(mergedTracks);
 
-    let targetPlaylist;
-    if (existing) {
-      const refreshed = refreshImportedPlaylist(playlists, existing.id, importedData, url);
-      commitLibraryChange(refreshed.playlists, existing.id);
-      targetPlaylist = refreshed.playlist || existing;
-      showToast(`Re-synced "${targetPlaylist.name}" (${targetPlaylist.songs.length} songs)`);
-    } else {
-      const importCount = playlists.filter(pl => pl.sourceUrl).length + 1;
-      targetPlaylist = {
-        id: `imported-${Date.now()}-${importCount}`,
-        name: importedData.name || `${importedData.source} Playlist ${importCount}`,
-        owner: importedData.owner,
-        cover: importedData.cover,
-        description: importedData.description || `Imported from ${importedData.source}`,
-        songs: importedData.songs,
-        trackTotal: importedData.trackTotal,
-        tracksTruncated: importedData.tracksTruncated === true,
-        sourceTrackLimit: importedData.sourceTrackLimit,
-        source: importedData.source,
-        sourceUrl: importedData.sourceUrl || url,
-        importedVia: importedData.via
-      };
-      setPlaylists(prev => [...prev, targetPlaylist]);
+    if (isExistingTarget) {
+      const targetId = importTargetPlaylistId || playlists[0]?.id;
+      const { playlists: nextPlaylists, addedCount, skippedCount, playlist: updated } = addSongsToPlaylist(
+        playlists,
+        targetId,
+        coveredSongs
+      );
+      if (addedCount > 0 && updated) {
+        commitLibraryChange(nextPlaylists, targetId);
+      }
+
+      const totalSkipped = skippedCount + batchDuplicates;
+      const summaryParts = [];
+      if (addedCount > 0) {
+        summaryParts.push(`Added ${addedCount} track${addedCount === 1 ? '' : 's'} to "${updated?.name || 'playlist'}"`);
+      } else {
+        summaryParts.push(`No new tracks added to "${updated?.name || 'playlist'}"`);
+      }
+      if (totalSkipped > 0) summaryParts.push(`${totalSkipped} duplicate${totalSkipped === 1 ? '' : 's'} skipped`);
+      if (failedCount > 0) summaryParts.push(`${failedCount} link${failedCount === 1 ? '' : 's'} failed`);
+
+      setImporting(false);
+      closeImportModal();
+      showToast(summaryParts.join(' • '));
+      if (updated) openPlaylist(updated);
+      return;
     }
 
-    setImportProgress(100);
-    setImportStatusText('Import complete!');
-    setImporting(false);
-    setShowImportModal(false);
-    setImportUrl('');
-    setImportProgress(0);
-    setImportStatusText('');
-    setImportError('');
+    const importCount = playlists.filter(pl => pl.sourceUrl || pl.source).length + 1;
+    const defaultName = urls.length > 1
+      ? `${firstMeta?.source || 'YouTube'} Playlist ${importCount}`
+      : (firstMeta?.name || `${firstMeta?.source || 'YouTube'} Playlist ${importCount}`);
+    const firstCover = firstMeta?.cover || coveredSongs.find((s) => s?.cover)?.cover;
+    const newPlaylist = {
+      id: `imported-${Date.now()}-${importCount}`,
+      name: customName || defaultName,
+      owner: urls.length === 1 ? firstMeta?.owner : undefined,
+      cover: firstCover,
+      description: urls.length > 1
+        ? `Imported from ${urls.length} links`
+        : (firstMeta?.description || `Imported from ${firstMeta?.source || 'YouTube'}`),
+      songs: coveredSongs,
+      trackTotal: urls.length === 1 ? (firstMeta?.trackTotal ?? null) : null,
+      tracksTruncated: urls.length === 1 && firstMeta?.tracksTruncated === true,
+      sourceTrackLimit: urls.length === 1 ? (firstMeta?.sourceTrackLimit ?? null) : null,
+      source: firstMeta?.source || 'YouTube',
+      sourceUrl: urls.length === 1 ? (firstMeta?.sourceUrl || urls[0]) : undefined,
+      importedVia: firstMeta?.via
+    };
 
-    openPlaylist(targetPlaylist);
-  }, [commitLibraryChange, fetchAndPreparePlaylist, importing, importUrl, importTrackLink, openPlaylist, playlists]);
+    setPlaylists(prev => [...prev, newPlaylist]);
+    const summaryParts = [`Created "${newPlaylist.name}" (${coveredSongs.length} song${coveredSongs.length === 1 ? '' : 's'})`];
+    if (batchDuplicates > 0) summaryParts.push(`${batchDuplicates} duplicate${batchDuplicates === 1 ? '' : 's'} skipped`);
+    if (failedCount > 0) summaryParts.push(`${failedCount} link${failedCount === 1 ? '' : 's'} failed`);
+
+    setImporting(false);
+    closeImportModal();
+    showToast(summaryParts.join(' • '));
+    openPlaylist(newPlaylist);
+  }, [
+    closeImportModal,
+    commitLibraryChange,
+    fetchAndPreparePlaylist,
+    importing,
+    importPlaylistName,
+    importTargetMode,
+    importTargetPlaylistId,
+    importTrackLink,
+    importUrl,
+    openPlaylist,
+    playlists,
+    resolveSpotifyTrackForImport
+  ]);
 
   const handleSearchChange = useCallback((event) => setSearchQuery(event.target.value), []);
 
@@ -1423,7 +1673,7 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
   // Only fetched for the home view, and the main process caches for five
   // minutes, so moving between views does not re-hammer a public instance.
   useEffect(() => {
-    if (currentView !== 'home' || trendingStatus !== 'loading') return;
+    if (introBlocking || currentView !== 'home' || trendingStatus !== 'loading') return undefined;
 
     let cancelled = false;
     fetchTrendingMusic().then(result => {
@@ -1438,8 +1688,8 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
       setTrendingStatus('error');
     });
 
-return () => { cancelled = true; };
-  }, [currentView, trendingStatus]);
+    return () => { cancelled = true; };
+  }, [currentView, introBlocking, trendingStatus]);
 
   // What to search for when building "For You".
   //
@@ -1508,7 +1758,7 @@ return () => { cancelled = true; };
   const noPersonalPicks = personalizationReady && recommendationSeeds.length === 0;
 
   useEffect(() => {
-    if (currentView !== 'home' || !personalizationReady) return;
+    if (introBlocking || currentView !== 'home' || !personalizationReady) return undefined;
 
     // No seeds means there is nothing to personalise from: the history was
     // cleared, or there never was one. The slot goes back to the fallback
@@ -1552,7 +1802,7 @@ return () => { cancelled = true; };
     });
 
     return () => { cancelled = true; };
-  }, [currentView, personalizationReady, seedSignature]);
+  }, [currentView, introBlocking, personalizationReady, seedSignature]);
 
   const handleClearListenHistory = useCallback(() => {
     // The only destructive action in the app that wiped data without asking.
@@ -1675,22 +1925,22 @@ return () => { cancelled = true; };
   }, [commitLibraryChange, playlistBeingEdited, playlists]);
 
   return (
-    <div className={`app-shell${showLyrics ? ' is-immersive' : ''}`}>
+    <div className={`app-shell${showLyrics ? ' is-immersive' : ''}${introBlocking ? ' is-intro-blocking' : ''}`}>
       {introPhase !== 'done' && (
         <div
           className={`kymo-intro-splash${introPhase === 'fading' ? ' is-fading' : ''}`}
           aria-hidden="true"
         >
-          <div className="kymo-intro-content">
-            <PlayPulseLogo size={76} mode="intro" />
+          <div className={`kymo-intro-content${introPhase !== 'waiting' ? ' is-active' : ''}`}>
+            <PlayPulseLogo size={76} mode="intro" animate={introPhase !== 'waiting'} />
             <span className="kymo-intro-wordmark">Kymo</span>
           </div>
         </div>
       )}
 
-      {/* Ambient backdrop: a rich gradient when idle, tinted by the playing
-          track's cover once one is loaded. */}
-      <AmbientBackground />
+      {/* Ambient backdrop: mounted after the intro splash finishes so Android
+          WebView does not run blur canvas + style recalcs during the reveal. */}
+      {!introBlocking && <AmbientBackground />}
 
       {/* Title Bar (Clean & Minimalist Drag Area) */}
       <div className="title-bar">
@@ -2240,6 +2490,15 @@ return () => { cancelled = true; };
                           Play All
                         </button>
                         <button
+                          type="button"
+                          className="btn-glass"
+                          onClick={() => selectedPlaylist && openImportModalForPlaylist(selectedPlaylist.id)}
+                          title="Add YouTube or Spotify links to this playlist"
+                        >
+                          <ListPlus size={15} aria-hidden="true" />
+                          <span>Add Links</span>
+                        </button>
+                        <button
                           className="btn-glass"
                           onClick={() => handleEditPlaylist(selectedPlaylist)}
                           title="Edit playlist name and description"
@@ -2358,7 +2617,7 @@ isActive={isSameTrack(track, currentTrack)}
 
       <TrackErrorToast />
       <ToastHost />
-      <UpdateBanner />
+      {!introBlocking && <UpdateBanner />}
       <PlayerBar
         showLyrics={showLyrics}
         onToggleLyrics={handleToggleLyrics}
@@ -2426,6 +2685,13 @@ isActive={isSameTrack(track, currentTrack)}
         <ImportModal
           url={importUrl}
           onUrlChange={setImportUrl}
+          playlists={playlists}
+          targetMode={importTargetMode}
+          onTargetModeChange={setImportTargetMode}
+          targetPlaylistId={importTargetPlaylistId}
+          onTargetPlaylistIdChange={setImportTargetPlaylistId}
+          playlistName={importPlaylistName}
+          onPlaylistNameChange={setImportPlaylistName}
           onSubmit={handleImportSubmit}
           onClose={closeImportModal}
           importing={importing}

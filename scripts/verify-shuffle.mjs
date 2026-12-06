@@ -602,6 +602,217 @@ const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
       assert.strictEqual(switcher.isResolving, false, 'stale aborted slow resolution keeps isResolving false');
     }
 
+    // 10. Task 3: playFromQueue sets wantsPlay, draining upNext advances into playlist queue,
+    //     and prefetchUpcoming waits for inflight & warms both upNext[0] and next queue track.
+    {
+      currentAudio = makeFakeAudio();
+      const service = new AudioPlayerService();
+      service.repeat = 'off';
+      const resolvedIds = [];
+      service.setStreamResolver(async (t) => {
+        resolvedIds.push(t.id);
+        return { success: true, data: { audioUrl: `https://example.com/${t.id}.m4a`, provider: 'innertube:visionos' } };
+      });
+      await service.playSong({ id: 'p0', title: 'P0', artist: 'A', requiresFullAudio: true }, [
+        { id: 'p0', title: 'P0', artist: 'A', requiresFullAudio: true },
+        { id: 'p1', title: 'P1', artist: 'A', requiresFullAudio: true },
+        { id: 'p2', title: 'P2', artist: 'A', requiresFullAudio: true }
+      ]);
+      service.pause();
+      assert.strictEqual(service.wantsPlay, false);
+
+      service.addToQueue({ id: 'q-up-1', title: 'Up1', artist: 'A', requiresFullAudio: true });
+      service.playFromQueue(0);
+      assert.strictEqual(service.wantsPlay, true, 'playFromQueue must set wantsPlay=true');
+      await new Promise((r) => setTimeout(r, 15));
+      assert.strictEqual(service.currentTrack.id, 'q-up-1');
+      assert.strictEqual(service.getUpNext().length, 0);
+
+      // When q-up-1 ends, advanceAfterEnded must move seamlessly into p1 from the playlist queue.
+      service.advanceAfterEnded();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.strictEqual(service.currentTrack.id, 'p1', 'draining upNext advances into next playlist track');
+      assert.ok(currentAudio.playCalls >= 2, 'resumes playback automatically on next playlist track');
+    }
+
+    // 10b. Task 3: prefetchUpcoming includes next queue track when upNext has 1 item and retries after inflight finishes.
+    {
+      currentAudio = makeFakeAudio();
+      const service = new AudioPlayerService();
+      service.repeat = 'off';
+      let releaseFirst;
+      const prefetched = [];
+      service.setStreamResolver(async (t) => {
+        if (t.id === 'busy') {
+          return new Promise((r) => { releaseFirst = r; });
+        }
+        prefetched.push(t.id);
+        return { success: true, data: { audioUrl: `https://example.com/${t.id}.m4a`, provider: 'test' } };
+      });
+      service.queue = [
+        { id: 'curr', title: 'Curr', artist: 'A', requiresFullAudio: true },
+        { id: 'next-pl', title: 'NextPl', artist: 'A', requiresFullAudio: true }
+      ];
+      service.currentIndex = 0;
+      service.currentTrack = service.queue[0];
+      service.upNext = [{ id: 'only-up', title: 'OnlyUp', artist: 'A', requiresFullAudio: true }];
+
+      // Simulate another lookup currently in flight.
+      const busyPromise = service.resolveStream({ id: 'busy', title: 'Busy', artist: 'A' }, { background: true });
+      service.prefetchUpcoming();
+      assert.strictEqual(prefetched.length, 0, 'waits while another lookup is in flight');
+      assert.strictEqual(service.prefetchPendingGen, service.loadGeneration, 'tracks prefetchPendingGen instead of dropping');
+
+      releaseFirst({ success: true, data: { audioUrl: 'https://example.com/busy.m4a', provider: 'test' } });
+      await busyPromise;
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepStrictEqual(
+        prefetched,
+        ['only-up', 'next-pl'],
+        'resumes prefetch after inflight settles and warms upNext[0] plus next playlist track'
+      );
+    }
+
+    // 11. Task 4: Track with 30s Spotify p.scdn.co fallback retries full audio before degrading to preview,
+    //     and foreground resolveStream never inherits an abortable background inflight lookup.
+    {
+      currentAudio = makeFakeAudio();
+      const service = new AudioPlayerService();
+      service.repeat = 'off';
+      let attempts = 0;
+      service.setStreamResolver(async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return { success: false, reason: 'no-provider-match' };
+        }
+        return {
+          success: true,
+          data: { audioUrl: 'https://fresh.example.com/full-song.m4a', provider: 'innertube:visionos', resolvedDuration: 210 }
+        };
+      });
+
+      const played = await service.playSong({
+        id: 'sp-1',
+        title: 'Full Song',
+        artist: 'Artist',
+        duration: 210,
+        audioUrl: 'https://p.scdn.co/mp3-preview/sample30s',
+        previewOnly: true,
+        requiresFullAudio: true
+      });
+      assert.strictEqual(attempts, 2, 'retries full-audio resolution instead of immediately degrading to 30s preview');
+      assert.strictEqual(played.fullLength, true);
+      assert.strictEqual(played.previewOnly, false);
+      assert.strictEqual(currentAudio._src, 'https://fresh.example.com/full-song.m4a');
+
+      // Foreground resolveStream does not inherit a background inflight lookup.
+      let releaseBg;
+      let fgCalls = 0;
+      service.setStreamResolver(async (t) => {
+        if (t.background) {
+          return new Promise((r) => { releaseBg = r; });
+        }
+        fgCalls += 1;
+        return { success: true, data: { audioUrl: 'https://fresh.example.com/fg-win.m4a', provider: 'innertube:visionos' } };
+      });
+      const target = { id: 'fg-vs-bg', title: 'Race', artist: 'A', requiresFullAudio: true };
+      const bgPromise = service.resolveStream(target, { background: true });
+      const fgResult = await service.resolveStream(target, { background: false });
+      assert.strictEqual(fgCalls, 1, 'foreground lookup runs independently of background inflight lookup');
+      assert.strictEqual(fgResult.track.audioUrl, 'https://fresh.example.com/fg-win.m4a');
+      releaseBg({ success: false, reason: 'aborted' });
+      await bgPromise;
+    }
+
+    // 12. Major #1 regression: warm audio pipeline (no src detach on pause mid-resolve)
+    //     must still resolve Track B on resume instead of playing Track A's src.
+    {
+      currentAudio = makeFakeAudio();
+      const service = new AudioPlayerService();
+      service.repeat = 'off';
+      let releaseB;
+      let bCalls = 0;
+      service.setStreamResolver(async (t) => {
+        if (t.id === 'track-a') {
+          return { success: true, data: { audioUrl: 'https://example.com/track-a.m4a', provider: 'test' } };
+        }
+        bCalls += 1;
+        if (bCalls === 1) {
+          return new Promise((resolve) => { releaseB = resolve; });
+        }
+        return { success: true, data: { audioUrl: 'https://example.com/track-b.m4a', provider: 'test' } };
+      });
+
+      const trackA = { id: 'track-a', title: 'Track A', artist: 'A', duration: 200, requiresFullAudio: true };
+      const trackB = { id: 'track-b', title: 'Track B', artist: 'B', duration: 180, requiresFullAudio: true };
+      await service.playSong(trackA, [trackA, trackB]);
+      currentAudio.duration = 200;
+      currentAudio.currentTime = 45;
+      assert.strictEqual(service.getCurrentTime(), 45);
+
+      // Select uncached Track B and pause mid-resolve (Track A's src stays warm in <audio>).
+      const playCallsAfterA = currentAudio.playCalls;
+      const firstBPromise = service.playSong(trackB, [trackA, trackB]);
+      assert.strictEqual(currentAudio._src, 'https://example.com/track-a.m4a', 'audio src stays warm during transition');
+      assert.strictEqual(service.getCurrentTime(), 0, 'getCurrentTime returns 0 while Track B is unresolved');
+      service.pause();
+
+      // Resume: must resolve Track B rather than calling play() on Track A's warm src.
+      service.play();
+      assert.strictEqual(service.isResolving, true, 'play() enters resolution for unresolved Track B');
+      assert.strictEqual(currentAudio.playCalls, playCallsAfterA, 'play() must NOT call audio.play() on Track A warm src');
+      releaseB({ success: true, data: { audioUrl: 'https://example.com/track-b.m4a', provider: 'test' } });
+      await firstBPromise;
+      await new Promise((r) => setTimeout(r, 15));
+      assert.strictEqual(currentAudio._src, 'https://example.com/track-b.m4a', 'resuming loads Track B, not Track A');
+      assert.strictEqual(currentAudio.playCalls, playCallsAfterA + 1, 'audio.play() fires once Track B finishes resolving');
+    }
+
+    // 13. Major #2 regression: double failure on track with 30s fallback degrades to previewOnly,
+    //     and seeking past 30s triggers full-audio retry while preserving pendingRestoreTime.
+    {
+      currentAudio = makeFakeAudio();
+      const service = new AudioPlayerService();
+      service.repeat = 'off';
+      let calls = 0;
+      service.setStreamResolver(async () => {
+        calls += 1;
+        if (calls <= 2) {
+          return { success: false, reason: 'no-provider-match' };
+        }
+        return {
+          success: true,
+          data: { audioUrl: 'https://fresh.example.com/upgraded-full.m4a', provider: 'innertube:visionos', resolvedDuration: 210 }
+        };
+      });
+
+      const spTrack = {
+        id: 'sp-fallback',
+        title: 'Fallback Song',
+        artist: 'Artist',
+        duration: 210,
+        audioUrl: 'https://p.scdn.co/mp3-preview/sample30s',
+        previewOnly: true,
+        requiresFullAudio: true
+      };
+      const loaded = await service.playSong(spTrack);
+      assert.strictEqual(calls, 2, 'attempts full-audio twice before degrading to 30s preview');
+      assert.strictEqual(loaded.previewOnly, true, 'degrades cleanly to previewOnly after double failure');
+      assert.strictEqual(currentAudio._src, 'https://p.scdn.co/mp3-preview/sample30s');
+
+      // Seeking past 30s preview duration retries full audio and preserves target 120s seek.
+      currentAudio.duration = 30;
+      service.seek(120);
+      assert.strictEqual(service.pendingRestoreTime, 120, 'seek past preview duration saves pendingRestoreTime=120');
+      await new Promise((r) => setTimeout(r, 15));
+      assert.strictEqual(calls, 3, 'seek past preview duration triggers full-audio retry');
+      assert.strictEqual(currentAudio._src, 'https://fresh.example.com/upgraded-full.m4a');
+      currentAudio.duration = 210;
+      currentAudio.emit('loadedmetadata');
+      assert.strictEqual(currentAudio.currentTime, 120, 'loadedmetadata applies preserved 120s seek on upgraded full stream');
+      assert.strictEqual(service.pendingRestoreTime, null);
+    }
+
     // 9d. Search history deduplication and whitespace guard.
     clearSearchHistory();
     assert.deepStrictEqual(rememberSearch('   '), []);

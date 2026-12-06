@@ -623,6 +623,7 @@ class MediaPlaybackService : Service() {
                 try {
                     if (action in RESUME_ACTIONS) {
                         webView.onResume()
+                        webView.resumeTimers()
                     }
                     webView.evaluateJavascript(js, null)
                 } catch (_: Exception) {
@@ -787,6 +788,14 @@ class MainActivity : TauriActivity() {
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
         mediaWebView = webView
+        webView.settings.mediaPlaybackRequiresUserGesture = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            } catch (_: Exception) {
+                // Ignore on OEM WebViews that restrict renderer priority changes.
+            }
+        }
         MediaPlaybackService.webViewRef = WeakReference(webView)
         webView.addJavascriptInterface(SiddtifyMediaBridge(this), "SiddtifyAndroidMedia")
     }

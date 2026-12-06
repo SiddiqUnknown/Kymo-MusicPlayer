@@ -181,6 +181,9 @@ export class AudioPlayerService {
     this.resolvedStreams = new Map();
     this.resolutionInflight = new Map();
     this.prefetchTimer = null;
+    this.prefetchPendingGen = null;
+    this.playRetryTimer = null;
+    this.loadedTrackKey = null;
     this.loadFailures = new Map();
     this.consecutiveFailures = 0;
     this.listeners = new Set();
@@ -226,6 +229,7 @@ export class AudioPlayerService {
 
   applyRestoredSnapshot(snapshot) {
     this.currentTrack = snapshot.currentTrack;
+    this.loadedTrackKey = null;
     this.queue = [...snapshot.queue];
     this.upNext = [...snapshot.upNext];
     this.currentIndex = snapshot.currentIndex;
@@ -242,6 +246,14 @@ export class AudioPlayerService {
       ? snapshot.duration
       : (Number(snapshot.currentTrack?.duration) || 0);
     this.playbackStateUpdatedAt = snapshot.updatedAt || 0;
+  }
+
+  hasLoadedCurrentTrack() {
+    return Boolean(
+      this.audio?.getAttribute?.('src')
+      && this.currentTrack
+      && this.loadedTrackKey === trackKey(this.currentTrack)
+    );
   }
 
   clearPendingRestore() {
@@ -445,6 +457,7 @@ export class AudioPlayerService {
     const offline = { ...track, audioUrl: url, fullLength: true, previewOnly: false, offline: true };
     this.isResolving = false;
     this.currentTrack = offline;
+    this.loadedTrackKey = trackKey(offline);
     this.audio.src = url;
     this.audio.load();
     this.notify('trackchange', offline);
@@ -519,6 +532,8 @@ export class AudioPlayerService {
   // concurrent requests for the same track into one lookup, and never rejects.
   // forceRefresh skips both, which is what a retry needs: the URL that just
   // failed must not be handed back.
+  // Foreground calls never inherit an abortable background lookup, so a
+  // touch-start hint or prefetch cannot sabotage a real tap-to-play.
   resolveStream(track, { forceRefresh = false, background = false } = {}) {
     const key = trackKey(track);
     if (!forceRefresh) {
@@ -526,7 +541,9 @@ export class AudioPlayerService {
       if (cached) return Promise.resolve(cached);
 
       const inflight = this.resolutionInflight.get(key);
-      if (inflight) return inflight;
+      if (inflight && (background || !inflight.background)) {
+        return inflight.promise;
+      }
     }
 
     const promise = this.resolveWithTimeout(track, { forceRefresh, background })
@@ -541,10 +558,12 @@ export class AudioPlayerService {
         return { reason: resolved?.reason || 'no-provider-match', data: null, track: null };
       })
       .finally(() => {
-        this.resolutionInflight.delete(key);
+        if (this.resolutionInflight.get(key)?.promise === promise) {
+          this.resolutionInflight.delete(key);
+        }
       });
 
-    this.resolutionInflight.set(key, promise);
+    this.resolutionInflight.set(key, { promise, background });
     return promise;
   }
 
@@ -672,9 +691,21 @@ export class AudioPlayerService {
     this.hintTimer = setTimeout(runHint, delayMs);
   }
 
+  cancelPlayRetry() {
+    if (this.playRetryTimer) clearTimeout(this.playRetryTimer);
+    this.playRetryTimer = null;
+  }
+
   schedulePrefetch() {
     this.cancelPrefetch();
     if (!this.streamResolver || (this.queue.length < 2 && this.upNext.length === 0)) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      const gen = this.loadGeneration;
+      Promise.resolve().then(() => {
+        if (gen === this.loadGeneration) this.prefetchUpcoming();
+      });
+      return;
+    }
     this.prefetchTimer = setTimeout(() => {
       this.prefetchTimer = null;
       this.prefetchUpcoming();
@@ -686,7 +717,8 @@ export class AudioPlayerService {
   //
   // Up Next tracks are prioritized ahead of the main queue, and up to
   // PREFETCH_DEPTH tracks are chained sequentially (strictly one lookup in
-  // flight at a time).
+  // flight at a time). When upNext has only 1 track left, the next playlist
+  // track is also included so draining upNext into queue is instant.
   prefetchUpcoming() {
     if (!this.streamResolver) return;
     const upcoming = [];
@@ -720,9 +752,26 @@ export class AudioPlayerService {
     if (upcoming.length === 0) return;
 
     const gen = this.loadGeneration;
+    const waitForInflightAndRetry = () => {
+      if (this.prefetchPendingGen === gen || this.resolutionInflight.size === 0) return;
+      this.prefetchPendingGen = gen;
+      const inflightPromises = [...this.resolutionInflight.values()].map((entry) => entry.promise);
+      Promise.allSettled(inflightPromises).finally(() => {
+        if (this.prefetchPendingGen === gen) {
+          this.prefetchPendingGen = null;
+        }
+        if (gen === this.loadGeneration) {
+          this.prefetchUpcoming();
+        }
+      });
+    };
+
     const runNext = (idx) => {
       if (idx >= upcoming.length || gen !== this.loadGeneration) return;
-      if (this.resolutionInflight.size > 0) return;
+      if (this.resolutionInflight.size > 0) {
+        waitForInflightAndRetry();
+        return;
+      }
       const track = upcoming[idx];
       if (this.getCachedResolution(track)) {
         runNext(idx + 1);
@@ -754,12 +803,15 @@ export class AudioPlayerService {
     return (from + offset + this.queue.length) % this.queue.length;
   }
 
-  stopCurrentAudio() {
+  stopCurrentAudio({ detach = false } = {}) {
     if (!this.audio) return;
     this.audio.pause();
-    if (this.audio.getAttribute('src')) {
+    if (detach && this.audio.getAttribute('src')) {
       this.audio.removeAttribute('src');
       this.audio.load();
+      this.loadedTrackKey = null;
+    } else if (detach) {
+      this.loadedTrackKey = null;
     }
     this.isPlaying = false;
   }
@@ -767,6 +819,7 @@ export class AudioPlayerService {
   async loadCurrentTrack({ isRetry = false, forceRefresh = false } = {}) {
     const generation = ++this.loadGeneration;
     this.isResolving = false;
+    this.cancelPlayRetry();
     this.cancelPrefetch();
     this.cancelHint();
     const track = this.queue[this.currentIndex];
@@ -780,6 +833,11 @@ export class AudioPlayerService {
     if (!this.audio) return null;
 
     const requestedKey = trackKey(track);
+    const alreadyLoadedPreview = Boolean(
+      this.hasLoadedCurrentTrack()
+      && this.loadedTrackKey === requestedKey
+      && this.currentTrack?.previewOnly === true
+    );
 
     // Ahead of the resolver and of any preview URL: a downloaded copy wins, so
     // the track plays from disk whether or not there is a connection.
@@ -824,16 +882,19 @@ export class AudioPlayerService {
       if (!isRetry && this.canRetry(track)) return this.retryTrack(track);
     }
 
+    // Retry full-audio resolution once before ever degrading to a 30-second
+    // fallback preview URL (e.g. Spotify p.scdn.co).
+    if (!isRetry && this.wantsPlay && this.canRetry(track)) {
+      return this.retryTrack(track);
+    }
+
     const hasFallbackUrl = Boolean(track.audioUrl) && !isEphemeralStreamUrl(track.audioUrl);
     if (!hasFallbackUrl) {
-      // Nothing to fall back to. Retry once with a fresh lookup before
-      // declaring the track unplayable.
-      if (!isRetry && this.wantsPlay && this.canRetry(track)) return this.retryTrack(track);
       this.giveUpOn(track, resolution.reason);
       return null;
     }
 
-    if (isRetry) {
+    if (isRetry && alreadyLoadedPreview) {
       console.warn('[AudioPlayer] Retry found no full-length source for:', track.title);
       this.giveUpOn(track, resolution.reason || 'no-full-length-source');
       return null;
@@ -849,6 +910,12 @@ export class AudioPlayerService {
     this.shuffledIndices = shuffled(this.queue.map((_, i) => i));
   }
 
+  shiftShuffleVisited(insertIndex) {
+    this.shuffleVisited = new Set(
+      [...this.shuffleVisited].map((value) => (value >= insertIndex ? value + 1 : value))
+    );
+  }
+
   /**
    * A track was inserted into the queue: the shuffled order has to follow.
    *
@@ -862,10 +929,6 @@ export class AudioPlayerService {
   insertShuffledIndex(index, afterIndex) {
     // Everything behind the insertion point moves along by one.
     const moved = this.shuffledIndices.map((value) => (value >= index ? value + 1 : value));
-    this.shuffleVisited = new Set(
-      [...this.shuffleVisited].map((value) => (value >= index ? value + 1 : value))
-    );
-
     const at = moved.indexOf(afterIndex);
     moved.splice(at === -1 ? moved.length : at + 1, 0, index);
     this.shuffledIndices = moved;
@@ -917,6 +980,7 @@ export class AudioPlayerService {
 
     this.isResolving = false;
     this.currentTrack = track;
+    this.loadedTrackKey = trackKey(track);
     this.audio.src = track.audioUrl;
     this.audio.load();
     this.notify('trackchange', track);
@@ -943,15 +1007,43 @@ export class AudioPlayerService {
     this.retryAndResume(track, { fromError: true });
   }
 
+  attemptAudioPlay(retriesLeft = 1) {
+    if (!this.audio) return;
+    const playGen = this.loadGeneration;
+    const playResult = this.audio.play();
+    if (!playResult || typeof playResult.catch !== 'function') return;
+
+    playResult.catch((error) => {
+      if (error?.name === 'AbortError') return;
+      if (retriesLeft > 0 && this.wantsPlay && playGen === this.loadGeneration && this.audio) {
+        this.cancelPlayRetry();
+        this.playRetryTimer = setTimeout(() => {
+          this.playRetryTimer = null;
+          if (this.wantsPlay && playGen === this.loadGeneration && this.audio) {
+            this.attemptAudioPlay(retriesLeft - 1);
+          }
+        }, 200);
+        return;
+      }
+      console.error('Play failed:', error);
+      if (playGen === this.loadGeneration) {
+        this.isPlaying = false;
+        this.wantsPlay = false;
+        this.notify('pause');
+      }
+    });
+  }
+
   play() {
     // Nothing is queued until the user picks a track; pressing play on an idle
     // player should do nothing rather than ask the element to play no source.
     if (!this.audio || !this.currentTrack) return;
+    this.cancelPlayRetry();
     this.hasUserInteracted = true;
     this.wantsPlay = true;
     // If playback was paused/cancelled mid-resolve or restored from persistence,
-    // no src is loaded yet: lazily load the current track.
-    if (!this.audio.getAttribute('src')) {
+    // the current track is not loaded into <audio> yet: lazily load it.
+    if (!this.hasLoadedCurrentTrack()) {
       if (!this.queue[this.currentIndex]) {
         this.queue = [this.currentTrack];
         this.currentIndex = 0;
@@ -960,21 +1052,18 @@ export class AudioPlayerService {
       }
       if (this.queue[this.currentIndex]) {
         this.loadCurrentTrack().then(track => {
-          if (track && this.wantsPlay && this.audio?.getAttribute('src')) {
-            this.audio.play().catch(e => {
-              if (e?.name !== 'AbortError') console.error('Play failed:', e);
-            });
+          if (track && this.wantsPlay && this.hasLoadedCurrentTrack()) {
+            this.attemptAudioPlay(1);
           }
         });
         return;
       }
     }
-    this.audio.play().catch(e => {
-      if (e?.name !== 'AbortError') console.error('Play failed:', e);
-    });
+    this.attemptAudioPlay(1);
   }
 
   pause() {
+    this.cancelPlayRetry();
     this.hasUserInteracted = true;
     this.wantsPlay = false;
     this.isResolving = false;
@@ -1014,8 +1103,8 @@ export class AudioPlayerService {
     this.upNext = this.upNext.filter((_, i) => i !== index);
     this.notify('queuechange', { upNext: this.upNext });
     this.persistPlaybackState({ immediate: true });
-    if (index === 0 && this.isPlaying) {
-      this.prefetchUpcoming();
+    if ((index === 0 || this.upNext.length <= 1) && (this.isPlaying || this.wantsPlay)) {
+      this.schedulePrefetch();
     }
     return true;
   }
@@ -1051,12 +1140,17 @@ export class AudioPlayerService {
     this.upNext = [];
     this.notify('queuechange', { upNext: this.upNext });
     this.persistPlaybackState({ immediate: true });
+    if (this.isPlaying || this.wantsPlay) {
+      this.schedulePrefetch();
+    }
     return true;
   }
 
   playFromQueue(index) {
     if (index < 0 || index >= this.upNext.length) return;
     this.hasUserInteracted = true;
+    this.wantsPlay = true;
+    this.consecutiveFailures = 0;
     this.clearPendingRestore();
     this.restoredDuration = 0;
     const track = this.upNext[index];
@@ -1064,12 +1158,14 @@ export class AudioPlayerService {
     this.notify('queuechange', { upNext: this.upNext });
     this.persistPlaybackState({ immediate: true });
     if (this.queue.length === 0) {
-      this.setQueue([track], 0).then(t => { if (t) this.play(); });
+      this.setQueue([track], 0).then(t => { if (t && this.wantsPlay) this.play(); });
     } else {
-      this.queue.splice(this.currentIndex + 1, 0, track);
-      this.currentIndex += 1;
+      const insertAt = this.currentIndex + 1;
+      this.queue.splice(insertAt, 0, track);
+      this.shiftShuffleVisited(insertAt);
+      this.currentIndex = insertAt;
       if (this.shuffle) this.insertShuffledIndex(this.currentIndex, this.currentIndex - 1);
-      this.loadCurrentTrack().then(t => { if (t) this.play(); });
+      this.loadCurrentTrack().then(t => { if (t && this.wantsPlay) this.play(); });
     }
   }
 
@@ -1095,8 +1191,10 @@ export class AudioPlayerService {
           if (track && this.wantsPlay) this.play();
         });
       } else {
-        this.queue.splice(this.currentIndex + 1, 0, queued);
-        this.currentIndex += 1;
+        const insertAt = this.currentIndex + 1;
+        this.queue.splice(insertAt, 0, queued);
+        this.shiftShuffleVisited(insertAt);
+        this.currentIndex = insertAt;
         if (this.shuffle) this.insertShuffledIndex(this.currentIndex, this.currentIndex - 1);
         this.loadCurrentTrack().then(track => {
           if (track && this.wantsPlay) this.play();
@@ -1116,7 +1214,7 @@ export class AudioPlayerService {
     this.hasUserInteracted = true;
     this.consecutiveFailures = 0;
     this.wantsPlay = true;
-    if (this.audio && this.audio.currentTime > 3) {
+    if (this.hasLoadedCurrentTrack() && this.audio.currentTime > 3) {
       this.seek(0);
     } else {
       this.clearPendingRestore();
@@ -1133,13 +1231,26 @@ export class AudioPlayerService {
     const rawTime = Number(time);
     const requested = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : 0;
     const hasLoadedAudio = Boolean(
-      this.audio
-      && this.audio.getAttribute?.('src')
+      this.hasLoadedCurrentTrack()
       && Number.isFinite(this.audio.duration)
       && this.audio.duration > 0
     );
 
     if (hasLoadedAudio) {
+      if (
+        this.currentTrack?.previewOnly === true
+        && requested > this.audio.duration
+        && this.canRetry(this.currentTrack)
+      ) {
+        const effectiveDur = this.getEffectiveDuration();
+        const target = effectiveDur > 0 ? Math.min(requested, effectiveDur) : requested;
+        this.pendingRestoreTime = target;
+        this.pendingRestoreTrackKey = trackKey(this.currentTrack);
+        this.notify('seek', target);
+        this.persistPlaybackState({ immediate: true });
+        this.retryAndResume(this.currentTrack);
+        return;
+      }
       this.clearPendingRestore();
       const clamped = Math.max(0, Math.min(requested, this.audio.duration));
       this.audio.currentTime = clamped;
@@ -1165,12 +1276,12 @@ export class AudioPlayerService {
   getMetadataDuration() {
     const track = this.currentTrack;
     if (!track) return 0;
-    if (track.fullLength && this.audio?.duration > 0) return this.audio.duration;
+    if (track.fullLength && this.hasLoadedCurrentTrack() && this.audio?.duration > 0) return this.audio.duration;
     return Number(track.duration) || Number(track.resolvedDuration) || this.restoredDuration || 0;
   }
 
   getEffectiveDuration() {
-    const audioDuration = this.audio?.duration || 0;
+    const audioDuration = this.hasLoadedCurrentTrack() ? (this.audio?.duration || 0) : 0;
     if (!Number.isFinite(audioDuration) || audioDuration <= 0) return this.getMetadataDuration();
     if (this.currentTrack?.fullLength) return audioDuration;
     return Math.max(audioDuration, this.getMetadataDuration());
@@ -1208,12 +1319,14 @@ export class AudioPlayerService {
   }
 
   getCurrentTime() {
-    const audioTime = this.audio?.currentTime;
-    if (Number.isFinite(audioTime) && audioTime > 0) return audioTime;
+    if (this.hasLoadedCurrentTrack()) {
+      const audioTime = this.audio?.currentTime;
+      if (Number.isFinite(audioTime) && audioTime > 0) return audioTime;
+    }
     if (this.pendingRestoreTime !== null) {
       return this.pendingRestoreTime;
     }
-    return audioTime || 0;
+    return 0;
   }
 
   getDuration() {
@@ -1245,9 +1358,12 @@ export class AudioPlayerService {
     // track still has an attempt left; when the retry fails it has already
     // skipped past this track, so there is nothing left to do here.
     if (track?.previewOnly === true && this.canRetry(track)) {
+      const hadPendingTarget = this.pendingRestoreTime !== null;
       this.retryTrack(track).then(resolved => {
         if (resolved?.fullLength) {
-          this.seek(0);
+          if (!hadPendingTarget && this.pendingRestoreTime === null) {
+            this.seek(0);
+          }
           this.play();
         }
       });

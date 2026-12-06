@@ -32,33 +32,37 @@ pub fn get_storage_dir() -> PathBuf {
 }
 
 #[tauri::command]
-pub fn playlists_load() -> Result<Value, String> {
-    let file = get_storage_dir().join("playlists.json");
-    if file.is_file() {
-        if let Ok(content) = fs::read_to_string(&file) {
-            if let Ok(val) = serde_json::from_str::<Value>(&content) {
-                let playlists = if let Some(arr) = val.get("playlists").and_then(|p| p.as_array()) {
-                    Value::Array(arr.clone())
-                } else if val.is_array() {
-                    val
-                } else {
-                    Value::Array(vec![])
-                };
+pub async fn playlists_load() -> Result<Value, String> {
+    tokio::task::spawn_blocking(|| {
+        let file = get_storage_dir().join("playlists.json");
+        if file.is_file() {
+            if let Ok(content) = fs::read_to_string(&file) {
+                if let Ok(val) = serde_json::from_str::<Value>(&content) {
+                    let playlists = if let Some(arr) = val.get("playlists").and_then(|p| p.as_array()) {
+                        Value::Array(arr.clone())
+                    } else if val.is_array() {
+                        val
+                    } else {
+                        Value::Array(vec![])
+                    };
 
-                return Ok(serde_json::json!({
-                    "status": "loaded",
-                    "playlists": playlists,
-                    "path": file.to_string_lossy()
-                }));
+                    return Ok(serde_json::json!({
+                        "status": "loaded",
+                        "playlists": playlists,
+                        "path": file.to_string_lossy()
+                    }));
+                }
             }
         }
-    }
 
-    Ok(serde_json::json!({
-        "status": "empty",
-        "playlists": [],
-        "path": file.to_string_lossy()
-    }))
+        Ok(serde_json::json!({
+            "status": "empty",
+            "playlists": [],
+            "path": file.to_string_lossy()
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -88,29 +92,33 @@ pub fn playlists_save(payload: Value) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub fn listen_history_load() -> Result<Value, String> {
-    let file = get_storage_dir().join("listen_history.json");
-    if file.is_file() {
-        if let Ok(content) = fs::read_to_string(&file) {
-            if let Ok(val) = serde_json::from_str::<Value>(&content) {
-                let plays = val.get("plays").cloned().unwrap_or_else(|| serde_json::json!([]));
-                let played = val.get("played").cloned().unwrap_or_else(|| serde_json::json!([]));
-                return Ok(serde_json::json!({
-                    "status": "loaded",
-                    "plays": plays,
-                    "played": played,
-                    "path": file.to_string_lossy()
-                }));
+pub async fn listen_history_load() -> Result<Value, String> {
+    tokio::task::spawn_blocking(|| {
+        let file = get_storage_dir().join("listen_history.json");
+        if file.is_file() {
+            if let Ok(content) = fs::read_to_string(&file) {
+                if let Ok(val) = serde_json::from_str::<Value>(&content) {
+                    let plays = val.get("plays").cloned().unwrap_or_else(|| serde_json::json!([]));
+                    let played = val.get("played").cloned().unwrap_or_else(|| serde_json::json!([]));
+                    return Ok(serde_json::json!({
+                        "status": "loaded",
+                        "plays": plays,
+                        "played": played,
+                        "path": file.to_string_lossy()
+                    }));
+                }
             }
         }
-    }
 
-    Ok(serde_json::json!({
-        "status": "empty",
-        "plays": [],
-        "played": [],
-        "path": file.to_string_lossy()
-    }))
+        Ok(serde_json::json!({
+            "status": "empty",
+            "plays": [],
+            "played": [],
+            "path": file.to_string_lossy()
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -133,32 +141,36 @@ pub fn listen_history_save(payload: Value) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub fn playback_state_load() -> Result<Value, String> {
-    let file = get_storage_dir().join("playback_state.json");
-    if file.is_file() {
-        if let Ok(content) = fs::read_to_string(&file) {
-            if let Ok(val) = serde_json::from_str::<Value>(&content) {
-                let state = val
-                    .get("state")
-                    .filter(|s| s.is_object())
-                    .cloned()
-                    .or_else(|| if val.is_object() && val.get("currentTrack").is_some() { Some(val) } else { None });
-                if let Some(state_val) = state {
-                    return Ok(serde_json::json!({
-                        "status": "loaded",
-                        "state": state_val,
-                        "path": file.to_string_lossy()
-                    }));
+pub async fn playback_state_load() -> Result<Value, String> {
+    tokio::task::spawn_blocking(|| {
+        let file = get_storage_dir().join("playback_state.json");
+        if file.is_file() {
+            if let Ok(content) = fs::read_to_string(&file) {
+                if let Ok(val) = serde_json::from_str::<Value>(&content) {
+                    let state = val
+                        .get("state")
+                        .filter(|s| s.is_object())
+                        .cloned()
+                        .or_else(|| if val.is_object() && val.get("currentTrack").is_some() { Some(val) } else { None });
+                    if let Some(state_val) = state {
+                        return Ok(serde_json::json!({
+                            "status": "loaded",
+                            "state": state_val,
+                            "path": file.to_string_lossy()
+                        }));
+                    }
                 }
             }
         }
-    }
 
-    Ok(serde_json::json!({
-        "status": "empty",
-        "state": Value::Null,
-        "path": file.to_string_lossy()
-    }))
+        Ok(serde_json::json!({
+            "status": "empty",
+            "state": Value::Null,
+            "path": file.to_string_lossy()
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

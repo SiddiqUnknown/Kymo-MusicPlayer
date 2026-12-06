@@ -179,8 +179,12 @@ export function useMediaSession(currentTrack) {
     let lastAndroidSyncAt = 0;
 
     const unsubscribe = audioPlayer.subscribe((event) => {
-      if (supportsMediaSession && (event === 'play' || event === 'pause')) {
-        navigator.mediaSession.playbackState = audioPlayer.isPlaying ? 'playing' : 'paused';
+      if (
+        supportsMediaSession
+        && (event === 'play' || event === 'pause' || event === 'resolving' || event === 'trackchange')
+      ) {
+        const active = Boolean(audioPlayer.isPlaying || audioPlayer.wantsPlay || audioPlayer.isResolving);
+        navigator.mediaSession.playbackState = active ? 'playing' : 'paused';
       }
 
       if (

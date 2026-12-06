@@ -571,7 +571,7 @@ async fn fallback_innertube(
     // probe with MOBILE_WEBVIEW_UA for each candidate profile and is cancelled cleanly
     // when cancel_rx advances, avoiding a duplicate googlevideo.com round-trip.
     let stream = match tokio::select! {
-        res = tokio::time::timeout(Duration::from_secs(10), resolve_innertube_stream(&video_id)) => res,
+        res = tokio::time::timeout(Duration::from_secs(18), resolve_innertube_stream(&video_id)) => res,
         _ = cancel_rx.wait_for(|g| *g != my_gen) => return None,
     } {
         Ok(Ok(s)) => s,

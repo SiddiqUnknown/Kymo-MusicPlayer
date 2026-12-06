@@ -6,9 +6,9 @@
 import assert from 'node:assert/strict';
 
 import { formatTime } from '../src/services/formatTime.js';
-import { detectSource, isYoutubeUrl, normalizeSpotifyPlaylist, normalizeYoutubeUrl } from '../src/services/playlistParser.mjs';
+import { detectSource, extractImportUrls, isYoutubeUrl, normalizeSpotifyPlaylist, normalizeYoutubeUrl } from '../src/services/playlistParser.mjs';
 import { describeImportFailure, IMPORT_FAILURE_MESSAGES } from '../src/services/ipcBridge.js';
-import { findPlaylistBySourceUrl, refreshImportedPlaylist } from '../src/services/library.js';
+import { addSongsToPlaylist, findPlaylistBySourceUrl, refreshImportedPlaylist } from '../src/services/library.js';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -213,6 +213,52 @@ assert.ok(
   assert.strictEqual(refreshed.playlist.createdAt, 1000);
   assert.strictEqual(refreshed.playlist.tracksTruncated, false);
   assert.strictEqual(refreshed.playlist.songs.length, 2);
+}
+
+// Multi-URL extraction: normalizes /shorts/, /live/, youtu.be, m.youtube.com, and deduplicates.
+{
+  const pasted = `
+    https://youtu.be/abc12345678?si=one
+    https://www.youtube.com/watch?v=abc12345678&si=two
+    https://m.youtube.com/shorts/def87654321?feature=share,
+    https://www.youtube.com/live/ghi11112222?si=live
+    not-a-url
+    https://open.spotify.com/playlist/37i9dQZF1DX0XUsuxWHRQd
+  `;
+  const urls = extractImportUrls(pasted);
+  assert.deepStrictEqual(urls, [
+    'https://www.youtube.com/watch?v=abc12345678',
+    'https://www.youtube.com/watch?v=def87654321',
+    'https://www.youtube.com/watch?v=ghi11112222',
+    'https://open.spotify.com/playlist/37i9dQZF1DX0XUsuxWHRQd'
+  ]);
+  assert.deepStrictEqual(extractImportUrls('   '), []);
+}
+
+// addSongsToPlaylist: appends multiple videos immutably, deduplicates, sanitizes, and sets cover.
+{
+  const initial = [{ id: 'pl-asmr', name: 'ASMR Tidur', description: '', songs: [{ id: 'yt:a', title: 'Existing', artist: 'Ch' }] }];
+  const incoming = [
+    { id: 'yt:a', title: 'Duplicate Existing', artist: 'Ch', cover: 'https://img/a.jpg' },
+    {
+      id: 'yt:b',
+      title: 'Rain Sounds',
+      artist: 'ASMR',
+      cover: 'https://img/b.jpg',
+      audioUrl: 'https://rr1.googlevideo.com/videoplayback?expire=9999999999&itag=140',
+      fullLength: true
+    },
+    { id: 'yt:b', title: 'Duplicate Batch', artist: 'ASMR', cover: 'https://img/b2.jpg' },
+    { id: 'yt:c', title: 'Whispering', artist: 'ASMR', cover: 'https://img/c.jpg' }
+  ];
+
+  const result = addSongsToPlaylist(initial, 'pl-asmr', incoming);
+  assert.strictEqual(result.addedCount, 2);
+  assert.strictEqual(result.skippedCount, 2);
+  assert.strictEqual(initial[0].songs.length, 1, 'original playlist array must not be mutated');
+  assert.strictEqual(result.playlist.songs.length, 3);
+  assert.strictEqual(result.playlist.cover, 'https://img/b.jpg', 'adopts first added song cover when playlist has none');
+  assert.strictEqual(result.playlist.songs[1].audioUrl, null, 'strips ephemeral googlevideo URL on batch add');
 }
 
 console.log('Import checks passed.');

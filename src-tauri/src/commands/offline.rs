@@ -89,40 +89,44 @@ fn write_offline_store(tracks: &HashMap<String, Value>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn offline_load() -> Result<Value, String> {
-    let stored = read_offline_store();
-    let dl_dir = get_downloads_dir();
-    let mut valid_tracks = Vec::new();
-    let mut dropped_any = false;
-    let mut clean_map = HashMap::new();
+pub async fn offline_load() -> Result<Value, String> {
+    tokio::task::spawn_blocking(|| {
+        let stored = read_offline_store();
+        let dl_dir = get_downloads_dir();
+        let mut valid_tracks = Vec::new();
+        let mut dropped_any = false;
+        let mut clean_map = HashMap::new();
 
-    for (id, mut entry) in stored {
-        let file_name = entry.get("file").and_then(|f| f.as_str()).unwrap_or("");
-        if let Some(file_path) = safe_download_path(&dl_dir, file_name) {
-            if let Ok(meta) = fs::metadata(&file_path) {
-                if meta.is_file() && meta.len() > 0 {
-                    if entry.get("bytes").and_then(|b| b.as_u64()).unwrap_or(0) == 0 {
-                        if let Some(obj) = entry.as_object_mut() {
-                            obj.insert("bytes".to_string(), serde_json::json!(meta.len()));
+        for (id, mut entry) in stored {
+            let file_name = entry.get("file").and_then(|f| f.as_str()).unwrap_or("");
+            if let Some(file_path) = safe_download_path(&dl_dir, file_name) {
+                if let Ok(meta) = fs::metadata(&file_path) {
+                    if meta.is_file() && meta.len() > 0 {
+                        if entry.get("bytes").and_then(|b| b.as_u64()).unwrap_or(0) == 0 {
+                            if let Some(obj) = entry.as_object_mut() {
+                                obj.insert("bytes".to_string(), serde_json::json!(meta.len()));
+                            }
                         }
+                        clean_map.insert(id, entry.clone());
+                        valid_tracks.push(entry);
+                        continue;
                     }
-                    clean_map.insert(id, entry.clone());
-                    valid_tracks.push(entry);
-                    continue;
                 }
             }
+            dropped_any = true;
         }
-        dropped_any = true;
-    }
 
-    if dropped_any {
-        let _ = write_offline_store(&clean_map);
-    }
+        if dropped_any {
+            let _ = write_offline_store(&clean_map);
+        }
 
-    Ok(serde_json::json!({
-        "success": true,
-        "tracks": valid_tracks
-    }))
+        Ok(serde_json::json!({
+            "success": true,
+            "tracks": valid_tracks
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn has_existing_offline_file(

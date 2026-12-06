@@ -41,7 +41,7 @@ html {
   width: 100%;
   margin: 0;
   padding: 0;
-  background-color: #23212c;
+  background-color: #0b0b0b;
 }
 
 body,
@@ -3921,24 +3921,41 @@ a {
   }
 }
 
-@keyframes kymoLogoDrawIn {
+@keyframes kymoIntroVeilReveal {
   from {
-    stroke-dashoffset: 102;
+    transform: translate3d(0, 0, 0);
   }
   to {
-    stroke-dashoffset: 0;
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes kymoIntroPop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
 @keyframes kymoWordmarkRise {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
+}
+
+/* Hide glass/blur surfaces behind the opaque cold-launch splash so Android
+   WebView does not composite backdrop-filter layers during the intro reveal. */
+.app-shell.is-intro-blocking > :not(.kymo-intro-splash) {
+  visibility: hidden;
 }
 
 .kymo-logo {
@@ -4008,18 +4025,32 @@ a {
 }
 
 .kymo-logo.is-intro {
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+  width: 100%;
+  height: 100%;
+  box-shadow: none;
+  transition: none;
 }
 
-.kymo-logo.is-intro .kymo-logo-ring {
-  stroke: rgba(255, 255, 255, 0.22);
-  opacity: 1;
+.kymo-intro-logo-wrap {
+  position: relative;
+  border-radius: 24%;
+  overflow: hidden;
+  background: #0b0b0b;
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  transform: translateZ(0);
 }
 
-.kymo-logo.is-intro .kymo-logo-path-base {
-  stroke-dasharray: 102;
-  stroke-dashoffset: 102;
-  animation: kymoLogoDrawIn 550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.kymo-intro-veil {
+  position: absolute;
+  inset: 0;
+  background: #0b0b0b;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  pointer-events: none;
+}
+
+.kymo-intro-logo-wrap.is-active .kymo-intro-veil {
+  animation: kymoIntroVeilReveal 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .kymo-intro-splash {
@@ -4031,8 +4062,10 @@ a {
   justify-content: center;
   background: #0b0b0b;
   overflow: hidden;
+  contain: strict;
   opacity: 1;
-  transition: opacity 250ms ease-out;
+  will-change: opacity;
+  transition: opacity 240ms ease-out;
 }
 
 .kymo-intro-splash.is-fading {
@@ -4045,6 +4078,13 @@ a {
   flex-direction: column;
   align-items: center;
   gap: 16px;
+  opacity: 0;
+  transform: scale(0.94);
+  will-change: transform, opacity;
+}
+
+.kymo-intro-content.is-active {
+  animation: kymoIntroPop 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .kymo-intro-wordmark {
@@ -4054,8 +4094,114 @@ a {
   text-transform: uppercase;
   color: #ffffff;
   opacity: 0;
-  transform: translateY(8px);
-  animation: kymoWordmarkRise 360ms cubic-bezier(0.22, 1, 0.36, 1) 240ms forwards;
+  transform: translate3d(0, 8px, 0);
+  will-change: transform, opacity;
+}
+
+.kymo-intro-content.is-active .kymo-intro-wordmark {
+  animation: kymoWordmarkRise 340ms cubic-bezier(0.22, 1, 0.36, 1) 180ms forwards;
+}
+
+/* Import Modal Multi-Link & Destination Controls */
+.import-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.import-modal-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.import-modal-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.import-modal-field {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 11px 14px;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 14px;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.import-modal-field:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+  border-color: var(--accent-color);
+}
+
+.import-modal-field:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.import-modal-textarea {
+  resize: vertical;
+  min-height: 82px;
+  line-height: 1.45;
+}
+
+.import-modal-select {
+  cursor: pointer;
+}
+
+.import-modal-select option {
+  background: #181721;
+  color: #ffffff;
+}
+
+.import-modal-mode-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.import-modal-mode-btn {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease;
+}
+
+.import-modal-mode-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-main);
+}
+
+.import-modal-mode-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.import-modal-mode-btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.import-modal-mode-btn.is-active {
+  background: rgba(29, 185, 84, 0.18);
+  border-color: rgba(29, 185, 84, 0.65);
+  color: #ffffff;
+}
+
+.import-modal-mode-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4069,23 +4215,25 @@ a {
   .kymo-logo.is-playing .kymo-logo-wave,
   .kymo-logo.is-playing .kymo-logo-path-flow,
   .kymo-logo.is-resolving .kymo-logo-path-flow,
-  .kymo-logo.is-intro .kymo-logo-path-base,
-  .kymo-intro-wordmark {
+  .kymo-intro-logo-wrap.is-active .kymo-intro-veil,
+  .kymo-intro-content.is-active,
+  .kymo-intro-content.is-active .kymo-intro-wordmark {
     animation: none;
   }
 
   .kymo-logo.is-playing .kymo-logo-path-base,
-  .kymo-logo.is-resolving .kymo-logo-path-base,
-  .kymo-logo.is-intro .kymo-logo-path-base {
+  .kymo-logo.is-resolving .kymo-logo-path-base {
     opacity: 1;
     stroke-dasharray: none;
     stroke-dashoffset: 0;
   }
 
-  .kymo-logo-path-flow {
+  .kymo-logo-path-flow,
+  .kymo-intro-veil {
     display: none;
   }
 
+  .kymo-intro-content,
   .kymo-intro-wordmark {
     opacity: 1;
     transform: none;

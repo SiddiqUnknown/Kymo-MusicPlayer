@@ -607,7 +607,7 @@ async fn probe_webview_stream_url(url: &str) -> bool {
         .get(url)
         .header("User-Agent", MOBILE_WEBVIEW_UA)
         .header("Range", "bytes=0-")
-        .timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(4))
         .send()
         .await
     {
