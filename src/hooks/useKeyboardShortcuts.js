@@ -77,6 +77,7 @@ export function useKeyboardShortcuts({ enabled, searchInputRef }) {
           audioPlayer.toggleRepeat();
           break;
         case '/':
+          if (typeof window !== 'undefined' && typeof window.__siddtifyCloseNowPlaying === 'function') break;
           event.preventDefault();
           searchInputRef?.current?.focus();
           break;

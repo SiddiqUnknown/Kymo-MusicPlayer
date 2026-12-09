@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Coffee, Download, Home, Search, Library, PlusSquare, Pencil, X } from 'lucide-react';
-import PlayPulseLogo from './PlayPulseLogo';
+import KymoLogo from './KymoLogo';
 import { playlistCover } from '../services/library';
 
 // Memoized so typing in the search box or ticking the player does not
@@ -64,7 +64,7 @@ function Sidebar({ playlists = [], playlistsLoaded = true, currentView, selected
         <div className="sidebar-header">
           <div className="sidebar-brand">
             <button className="sidebar-logo" onClick={handleNavigateHome} aria-label="Go to home" title="Kymo Home">
-              <PlayPulseLogo size={32} />
+              <KymoLogo size={32} />
             </button>
             <div className="sidebar-brand-text sidebar-fade-item">
               <h2 className="sidebar-title">Kymo</h2>

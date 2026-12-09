@@ -1,3 +1,5 @@
+import { fetchKymoPlaylist, isKymoShareCandidate } from './kymoShare.js';
+
 // Thin renderer-side wrapper over the preload bridge (electron/preload.js).
 // Every function resolves to a plain result object and never rejects, so a view
 // always has something to render even when the main process is unreachable.
@@ -47,7 +49,7 @@ export const LYRICS_FAILURE_MESSAGES = {
   instrumental: 'This track is instrumental.',
   'rate-limited': 'LRCLIB is rate limiting us. Try again in a minute.',
   'request-failed': 'Could not reach LRCLIB. Check your connection.',
-  'bridge-unavailable': 'Lyrics lookup needs the SiddTify desktop app.',
+  'bridge-unavailable': 'Lyrics lookup needs the Kymo desktop app.',
   'fetch-threw': 'The lyrics lookup failed unexpectedly.'
 };
 
@@ -152,7 +154,7 @@ export const SEARCH_FAILURE_MESSAGES = {
   'no-results': 'No results for that search.',
   'search-unavailable': 'Could not reach the search servers. Check your internet connection and try again.',
   timeout: 'The search took too long. Try again.',
-  'bridge-unavailable': 'Search needs the SiddTify desktop app; it will not run in a plain browser.',
+  'bridge-unavailable': 'Search needs the Kymo desktop app; it will not run in a plain browser.',
   'search-threw': 'Search hit an unexpected problem. Try again.'
 };
 
@@ -199,7 +201,7 @@ export const searchSongs = async (query) => {
 export const TRENDING_FAILURE_MESSAGES = {
   'trending-unavailable': 'Could not reach any trending source. Check your connection.',
   'trending-threw': 'The trending lookup failed unexpectedly.',
-  'bridge-unavailable': 'Trending needs the SiddTify desktop app; it will not run in a plain browser.'
+  'bridge-unavailable': 'Trending needs the Kymo desktop app; it will not run in a plain browser.'
 };
 
 /**
@@ -230,17 +232,17 @@ export const TRACK_IMPORT_FAILURE_MESSAGES = {
   'not-a-track-url': 'That is not a Spotify track link.',
   'no-metadata': 'Spotify did not return a title for that link.',
   'search-failed': 'Could not find that song on YouTube.',
-  'bridge-unavailable': 'Track import needs the SiddTify desktop app.',
+  'bridge-unavailable': 'Track import needs the Kymo desktop app.',
   'bridge-threw': 'The import hit an unexpected problem.'
 };
 
 export const IMPORT_FAILURE_MESSAGES = {
   'not-a-spotify-playlist': 'That link is not a Spotify playlist. Paste a spotify.com/playlist/... link.',
   'playlist-unavailable': 'Spotify cannot serve that playlist. It may be private, deleted, region-locked, or the link may be wrong.',
-  'bridge-unavailable': 'The Electron Spotify bridge is unavailable. Run SiddTify inside Electron, not a plain browser.',
+  'bridge-unavailable': 'The Kymo Spotify bridge is unavailable. Run Kymo in the desktop app, not a plain browser.',
   'no-tracks': 'Spotify returned no playable tracks for that playlist.',
   'no-supported-playlist-source': 'Could not import that link. yt-dlp may not support that source, or the URL may be wrong.',
-  'yt-dlp-not-installed': 'Non-Spotify imports need yt-dlp. Install it, then restart SiddTify.',
+  'yt-dlp-not-installed': 'Non-Spotify imports need yt-dlp. Install it, then restart Kymo.',
   'yt-dlp-unsupported-url': 'yt-dlp does not support that URL.',
   'yt-dlp-empty-playlist': 'Nothing came back for that link. If it is one video, link the video\'s own address.',
   'yt-dlp-invalid-json': 'yt-dlp returned invalid data for that link.',
@@ -250,7 +252,9 @@ export const IMPORT_FAILURE_MESSAGES = {
   'spotify-token-invalid': 'Your Spotify token is invalid or expired.',
   'spotify-playlist-private-or-unavailable': 'Spotify cannot access that playlist. If it is private, connect your Spotify account first.',
   'spotify-api-error': 'Spotify Web API request failed.',
-  'unsupported-source': 'Paste a playlist link from Spotify, YouTube, SoundCloud, or Bandcamp.',
+  'invalid-kymo-link': 'That Kymo playlist link is invalid. Check the link and try again.',
+  'kymo-playlist-not-found': 'That shared Kymo playlist could not be found. It may have expired or been deleted.',
+  'unsupported-source': 'Paste a playlist link from Kymo, Spotify, YouTube, SoundCloud, or Bandcamp.',
   timeout: 'The server took too long to respond. Try again.',
   'network-error': 'Could not reach the server. Check your connection.'
 };
@@ -310,7 +314,7 @@ export const offlineAudioUrl = (trackId) => {
 };
 
 export const OFFLINE_FAILURE_MESSAGES = {
-  'yt-dlp-not-installed': 'Downloads need yt-dlp. Install it, then restart SiddTify.',
+  'yt-dlp-not-installed': 'Downloads need yt-dlp. Install it, then restart Kymo.',
   'missing-identity': 'That song has no id, so it cannot be stored offline.',
   'missing-title': 'That song has no title to look up.',
   'no-video-found': 'YouTube has no video for that song.',
@@ -320,8 +324,8 @@ export const OFFLINE_FAILURE_MESSAGES = {
   'unsupported-url': 'yt-dlp cannot download from that source.',
   'offline-load-threw': 'The offline library could not be read.',
   'offline-download-threw': 'The download hit an unexpected problem.',
-  'bridge-stale': 'Restart SiddTify to finish updating, then try again.',
-  'bridge-unavailable': 'Offline downloads need the SiddTify desktop app.',
+  'bridge-stale': 'Restart Kymo to finish updating, then try again.',
+  'bridge-unavailable': 'Offline downloads need the Kymo desktop app.',
   'not-found': 'That track is not in the offline library.',
   'delete-failed': 'Could not delete that track.',
   'delete-threw': 'The delete operation failed unexpectedly.'
@@ -419,7 +423,7 @@ export const RECOMMENDATION_FAILURE_MESSAGES = {
   'no-recommendations': 'Nothing new came up for the artists in your history.',
   'recommendation-unavailable': 'Could not reach the search servers to build recommendations.',
   'recommendation-threw': 'The recommendation lookup failed unexpectedly.',
-  'bridge-unavailable': 'Recommendations need the SiddTify desktop app.'
+  'bridge-unavailable': 'Recommendations need the Kymo desktop app.'
 };
 
 /**
@@ -489,13 +493,18 @@ export const parsePlaylist = async (url) => {
     return { success: false, reason: 'empty-url' };
   }
 
+  const trimmed = url.trim();
+  if (isKymoShareCandidate(trimmed)) {
+    return fetchKymoPlaylist(trimmed);
+  }
+
   const fetchPlaylist = window.siddtifyApi?.spotify?.fetchPlaylist;
   if (typeof fetchPlaylist !== 'function') {
     return { success: false, reason: 'bridge-unavailable' };
   }
 
   try {
-    const result = await fetchPlaylist(url.trim());
+    const result = await fetchPlaylist(trimmed);
     if (!result?.success) {
       return { success: false, reason: result?.reason || 'bridge-failed', message: result?.message, attempts: result?.attempts };
     }

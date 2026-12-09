@@ -21,7 +21,7 @@ function readPlaybackPhase() {
  *   SVG stroke-dashoffset repainting on Android WebView).
  * - "static": renders the still waveform mark.
  */
-function PlayPulseLogo({ size = 32, mode = 'live', animate = true, className = '' }) {
+function KymoLogo({ size = 32, mode = 'live', animate = true, className = '' }) {
   const [livePhase, setLivePhase] = useState(() => (mode === 'live' ? readPlaybackPhase() : 'idle'));
 
   useEffect(() => {
@@ -141,4 +141,4 @@ function PlayPulseLogo({ size = 32, mode = 'live', animate = true, className = '
   );
 }
 
-export default memo(PlayPulseLogo);
+export default memo(KymoLogo);

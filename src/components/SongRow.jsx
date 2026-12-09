@@ -30,7 +30,7 @@ function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, on
 
   const handleClick = useCallback(() => {
     if (!canPlay) {
-      console.warn('[SiddTify] No playable audio for track:', track.title);
+      console.warn('[Kymo] No playable audio for track:', track.title);
       return;
     }
     onSelect(track);

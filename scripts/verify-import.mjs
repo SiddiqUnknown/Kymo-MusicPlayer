@@ -6,8 +6,16 @@
 import assert from 'node:assert/strict';
 
 import { formatTime } from '../src/services/formatTime.js';
+import {
+  buildSharePayload,
+  extractKymoPlaylistId,
+  isKymoShareCandidate,
+  isKymoShareUrl,
+  kymoShareUrl,
+  playlistShareFingerprint
+} from '../src/services/kymoShare.js';
 import { detectSource, extractImportUrls, isYoutubeUrl, normalizeSpotifyPlaylist, normalizeYoutubeUrl } from '../src/services/playlistParser.mjs';
-import { describeImportFailure, IMPORT_FAILURE_MESSAGES } from '../src/services/ipcBridge.js';
+import { describeImportFailure, IMPORT_FAILURE_MESSAGES, parsePlaylist } from '../src/services/ipcBridge.js';
 import { addSongsToPlaylist, findPlaylistBySourceUrl, refreshImportedPlaylist } from '../src/services/library.js';
 import { createRequire } from 'node:module';
 
@@ -259,6 +267,126 @@ assert.ok(
   assert.strictEqual(result.playlist.songs.length, 3);
   assert.strictEqual(result.playlist.cover, 'https://img/b.jpg', 'adopts first added song cover when playlist has none');
   assert.strictEqual(result.playlist.songs[1].audioUrl, null, 'strips ephemeral googlevideo URL on batch add');
+}
+
+// Kymo playlist sharing: ID extraction, source detection, URL normalization, deduplication,
+// payload sanitization, and deterministic change fingerprinting.
+{
+  assert.strictEqual(extractKymoPlaylistId('https://kymo-share.kymo-music.workers.dev/p/AbC123_xyz'), 'AbC123_xyz');
+  assert.strictEqual(extractKymoPlaylistId('https://kymo-share.kymo-music.workers.dev/p/AbC123_xyz/?ref=share'), 'AbC123_xyz');
+  assert.strictEqual(extractKymoPlaylistId('https://kymo-share.kymo-music.workers.dev/api/playlists/AbC123_xyz/'), 'AbC123_xyz');
+  assert.strictEqual(extractKymoPlaylistId('kymo-share.kymo-music.workers.dev/p/AbC123_xyz'), 'AbC123_xyz');
+  assert.strictEqual(extractKymoPlaylistId('kymo://playlist/AbC123_xyz?from=web'), 'AbC123_xyz');
+  assert.strictEqual(extractKymoPlaylistId('https://kymo-share.kymo-music.workers.dev/p/short'), null, 'IDs under 6 chars are rejected');
+  assert.strictEqual(extractKymoPlaylistId('https://evil-kymo-share.kymo-music.workers.dev/p/AbC123_xyz'), null, 'lookalike hosts are rejected');
+  assert.strictEqual(extractKymoPlaylistId('https://kymo-share.kymo-music.workers.dev/p/AbC123_xyz/extra'), null, 'extra path segments are rejected');
+  assert.strictEqual(isKymoShareUrl('kymo://playlist/AbC123_xyz'), true);
+  assert.strictEqual(isKymoShareUrl('https://example.com/p/AbC123_xyz'), false);
+  assert.strictEqual(isKymoShareCandidate('https://kymo-share.kymo-music.workers.dev/p/abc'), true);
+  assert.strictEqual(isKymoShareCandidate('kymo://playlist/abc'), true);
+  assert.strictEqual(isKymoShareCandidate('https://evil-kymo-share.kymo-music.workers.dev/p/abc'), false);
+  assert.deepStrictEqual(
+    await parsePlaylist('https://kymo-share.kymo-music.workers.dev/p/abc'),
+    { success: false, reason: 'invalid-kymo-link' },
+    'malformed Kymo links fail cleanly with invalid-kymo-link instead of hitting bridge'
+  );
+
+  assert.strictEqual(detectSource('https://kymo-share.kymo-music.workers.dev/p/AbC123_xyz'), 'Kymo');
+  assert.strictEqual(detectSource('kymo://playlist/AbC123_xyz'), 'Kymo');
+
+  const extractedKymo = extractImportUrls(`
+    kymo-share.kymo-music.workers.dev/p/AbC123_xyz
+    https://kymo-share.kymo-music.workers.dev/api/playlists/AbC123_xyz?utm=1
+    kymo://playlist/AbC123_xyz/
+    https://kymo-share.kymo-music.workers.dev/p/Second_999
+  `);
+  assert.deepStrictEqual(extractedKymo, [
+    kymoShareUrl('AbC123_xyz'),
+    kymoShareUrl('Second_999')
+  ]);
+
+  const existingKymo = [{
+    id: 'imported-kymo-1',
+    name: 'Late Night',
+    source: 'Kymo',
+    sourceUrl: 'https://kymo-share.kymo-music.workers.dev/p/AbC123_xyz',
+    songs: [{ id: 'yt:1', title: 'Track 1' }]
+  }];
+  assert.strictEqual(
+    findPlaylistBySourceUrl(existingKymo, 'kymo://playlist/AbC123_xyz')?.id,
+    'imported-kymo-1',
+    'matches existing Kymo playlist across URL forms'
+  );
+  assert.strictEqual(
+    findPlaylistBySourceUrl(existingKymo, 'https://kymo-share.kymo-music.workers.dev/api/playlists/AbC123_xyz')?.id,
+    'imported-kymo-1'
+  );
+
+  const shareSource = {
+    name: '  Rainy Drive  ',
+    description: '  Lo-fi beats  ',
+    owner: 'Sidd',
+    cover: 'https://img/cover.jpg',
+    songs: [
+      {
+        id: 'yt:abc',
+        title: 'Midnight Rain',
+        artist: 'LoFi Lab',
+        album: 'Night',
+        duration: 184.4,
+        cover: 'https://img/song.jpg',
+        sourcePageUrl: 'https://www.youtube.com/watch?v=abc',
+        spotifyUri: 'spotify:track:123',
+        audioUrl: 'https://rr1.googlevideo.com/videoplayback?expire=9999999999&itag=140',
+        offline: true,
+        fullLength: true,
+        resolvedProvider: 'yt-dlp',
+        lyrics: [{ time: 1, text: 'line' }]
+      },
+      { id: 'empty-title', title: '   ', artist: 'Nobody' }
+    ]
+  };
+  const payload = buildSharePayload(shareSource);
+  assert.strictEqual(payload.name, 'Rainy Drive');
+  assert.strictEqual(payload.description, 'Lo-fi beats');
+  assert.strictEqual(payload.owner, 'Sidd');
+  assert.strictEqual(payload.cover, 'https://img/cover.jpg');
+  assert.strictEqual(payload.tracks.length, 1, 'drops tracks with empty titles');
+  assert.deepStrictEqual(payload.tracks[0], {
+    id: 'yt:abc',
+    title: 'Midnight Rain',
+    artist: 'LoFi Lab',
+    album: 'Night',
+    duration: 184,
+    cover: 'https://img/song.jpg',
+    sourcePageUrl: 'https://www.youtube.com/watch?v=abc',
+    spotifyUri: 'spotify:track:123'
+  });
+  assert.strictEqual(shareSource.songs[0].offline, true, 'buildSharePayload must not mutate source track');
+
+  const fp1 = playlistShareFingerprint(shareSource);
+  const fpSameWithEphemeralChange = playlistShareFingerprint({
+    ...shareSource,
+    shareUrl: kymoShareUrl('AbC123_xyz'),
+    songs: shareSource.songs.map((s) => ({ ...s, audioUrl: 'https://other.googlevideo.com/videoplayback?expire=1' }))
+  });
+  const fpRenamed = playlistShareFingerprint({ ...shareSource, name: 'Sunny Drive' });
+  const fpTrackChanged = playlistShareFingerprint({
+    ...shareSource,
+    songs: [...shareSource.songs, { id: 'yt:def', title: 'Added Song', artist: 'Someone' }]
+  });
+  assert.strictEqual(fp1, fpSameWithEphemeralChange, 'fingerprint ignores ephemeral/share fields');
+  assert.notStrictEqual(fp1, fpRenamed, 'fingerprint changes when playlist metadata changes');
+  assert.notStrictEqual(fp1, fpTrackChanged, 'fingerprint changes when track list changes');
+
+  assert.strictEqual(
+    describeImportFailure({ reason: 'kymo-playlist-not-found' }),
+    IMPORT_FAILURE_MESSAGES['kymo-playlist-not-found']
+  );
+  assert.strictEqual(
+    describeImportFailure({ reason: 'invalid-kymo-link' }),
+    IMPORT_FAILURE_MESSAGES['invalid-kymo-link']
+  );
 }
 
 console.log('Import checks passed.');

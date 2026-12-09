@@ -19,6 +19,11 @@
   --ambient-accent: #2dd4bf;
   --ambient-accent-soft: rgba(45, 212, 191, 0.18);
   --ambient-accent-glow: rgba(45, 212, 191, 0.34);
+  --lg-surface: rgba(24, 23, 32, 0.72);
+  --lg-surface-elevated: rgba(24, 23, 33, 0.86);
+  --lg-border: rgba(255, 255, 255, 0.18);
+  --lg-specular: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  --lg-blur: blur(28px) saturate(180%);
 }
 
 * {
@@ -475,11 +480,28 @@ a {
   height: 38px;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  background-color: rgba(0, 0, 0, 0.2);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  justify-content: space-between;
+  padding-left: 14px;
+  background: rgba(16, 15, 24, 0.58);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   z-index: 1000;
   -webkit-app-region: drag;
+}
+
+.title-bar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.title-bar-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.88);
 }
 
 .title-bar-actions {
@@ -544,8 +566,12 @@ a {
   flex-direction: column;
   overflow: hidden;
   contain: layout style paint;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: rgba(16, 15, 22, 0.44);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 24px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 16px 42px rgba(0, 0, 0, 0.36);
 }
 
 .app-view-scroll {
@@ -572,10 +598,21 @@ a {
   align-items: center;
 }
 
+.app-view-tabs .btn-glass {
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
 .app-search {
   position: relative;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
   border-radius: 500px;
   padding: 8px 16px;
   display: flex;
@@ -705,14 +742,14 @@ a {
 
 /* Home */
 .home-banner {
-  background: linear-gradient(135deg, rgba(45, 212, 191, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ambient-accent) 22%, rgba(255, 255, 255, 0.06)) 0%, rgba(255, 255, 255, 0.04) 100%);
   border-radius: 20px;
   padding: 36px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  box-shadow: inset 0 1px 0 var(--ambient-accent-glow), 0 8px 32px rgba(0, 0, 0, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 12px 36px rgba(0, 0, 0, 0.34);
   contain: layout paint;
 }
 
@@ -816,11 +853,11 @@ a {
   border-radius: 12px;
   cursor: pointer;
   background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   transition: background 0.2s ease, transform 0.15s ease;
   position: relative;
   overflow: hidden;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   height: 64px;
   contain: layout paint;
 
@@ -1015,11 +1052,11 @@ a {
   gap: 12px;
   cursor: pointer;
   background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   transition: background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
   flex-shrink: 0;
   border-radius: 16px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   contain: layout paint;
 
 
@@ -1135,11 +1172,9 @@ a {
   flex-direction: column;
   gap: 12px;
   cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   contain: layout paint;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-
-
 }
 
 .playlist-card-cover {
@@ -1416,6 +1451,45 @@ a {
   text-overflow: ellipsis;
 }
 
+@keyframes songEqBar {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.song-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+  margin-right: 7px;
+  vertical-align: -1px;
+  flex-shrink: 0;
+}
+
+.song-eq span {
+  width: 2.5px;
+  height: 100%;
+  border-radius: 999px;
+  background: #1db954;
+  transform-origin: bottom;
+  animation: songEqBar 0.85s ease-in-out infinite;
+}
+
+.song-eq span:nth-child(2) {
+  animation-delay: 0.2s;
+  animation-duration: 0.72s;
+}
+
+.song-eq span:nth-child(3) {
+  animation-delay: 0.42s;
+  animation-duration: 0.94s;
+}
+
 /* Sits inside the ellipsised title, so it rides along with the text rather
    than needing its own column. */
 .song-offline-badge {
@@ -1577,7 +1651,9 @@ a {
   display: flex;
   align-items: flex-end;
   gap: 24px;
-  padding-bottom: 24px;
+  padding: 20px 22px 24px;
+  border-radius: 22px;
+  background: radial-gradient(85% 90% at 18% 40%, color-mix(in srgb, var(--ambient-accent) 20%, transparent), transparent 72%);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
@@ -1663,23 +1739,21 @@ a {
   z-index: 20;
   position: relative;
   overflow: visible;
-  background: linear-gradient(165deg, rgba(28, 28, 34, 0.66) 0%, rgba(16, 16, 20, 0.6) 100%);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: linear-gradient(165deg, rgba(28, 27, 38, 0.74) 0%, rgba(16, 15, 24, 0.66) 100%);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  border: 1px solid var(--lg-border);
   border-radius: 26px;
   box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    var(--lg-specular),
+    0 16px 42px rgba(0, 0, 0, 0.48);
   contain: layout style;
   transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 /* Override .glass:hover so the sidebar surface stays dark translucent glass */
 .sidebar:hover {
-  background: linear-gradient(165deg, rgba(28, 28, 34, 0.66) 0%, rgba(16, 16, 20, 0.6) 100%);
+  background: linear-gradient(165deg, rgba(28, 27, 38, 0.74) 0%, rgba(16, 15, 24, 0.66) 100%);
   transform: none;
 }
 
@@ -2081,11 +2155,16 @@ a {
 }
 
 .sidebar-btn.is-active {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.07) 100%);
-  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   color: var(--text-main);
   font-weight: 600;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.sidebar-btn.is-active .sidebar-btn-icon svg {
+  color: var(--ambient-accent, #1db954);
+  filter: drop-shadow(0 0 8px var(--ambient-accent-glow, rgba(29, 185, 84, 0.45)));
 }
 
 /* ==========================================================================
@@ -2457,7 +2536,15 @@ a {
 .playlist-header-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+}
+
+.playlist-header-actions .btn-glass {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 
 /* The button spans an icon and a live percentage, so it needs the same flex
@@ -2494,20 +2581,18 @@ a {
   justify-content: space-between;
   padding: 0 24px;
   z-index: 1000;
-  /* Neutral glass, overriding .glass: the transport is the one surface that
-     must not pick up the cover's accent. .glass paints an inset edge in
-     --ambient-accent-glow, which is sampled per track and read as a yellow-green
-     glow around the bar on monochrome and dark artwork. Green is now reserved
-     for the progress fill and active controls. No !important needed: this rule
-     comes after .glass at the same specificity. */
-  background: rgba(18, 18, 22, 0.85);
-  backdrop-filter: blur(35px);
-  -webkit-backdrop-filter: blur(35px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-top-color: rgba(255, 255, 255, 0.1);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  border-radius: 24px;
+  background: rgba(24, 23, 32, 0.78);
+  background: color-mix(in srgb, var(--ambient-accent) 18%, rgba(20, 19, 28, 0.76));
+  backdrop-filter: blur(32px) saturate(180%);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid var(--lg-border);
+  box-shadow: var(--lg-specular), 0 14px 36px rgba(0, 0, 0, 0.52);
+}
+
+.player-bar:not(.is-mobile-expanded):hover {
+  background: rgba(24, 23, 32, 0.78);
+  background: color-mix(in srgb, var(--ambient-accent) 18%, rgba(20, 19, 28, 0.76));
 }
 
 .player-bar-track {
@@ -2523,7 +2608,9 @@ a {
 .player-bar-cover {
   width: 56px;
   height: 56px;
-  border-radius: 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
   object-fit: cover;
   flex-shrink: 0;
 }
@@ -2650,6 +2737,288 @@ a {
   width: 90px;
 }
 
+/* Desktop (> 768px) Apple Music Full-Screen Now Playing Sheet */
+@media (min-width: 769px) {
+  .player-bar.is-mobile-expanded {
+    position: fixed;
+    top: 38px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    padding: 18px 32px 24px;
+    border-radius: 0;
+    border: none;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 14px;
+    background: #12111a;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+    z-index: 990;
+    overflow-y: auto;
+    animation: fadeIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-sheet-bg {
+    display: block;
+    position: fixed;
+    top: 38px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background:
+      radial-gradient(120% 90% at 30% 10%, color-mix(in srgb, var(--ambient-accent) 34%, transparent), transparent 70%),
+      linear-gradient(180deg, #211e2d 0%, #0e0e14 100%);
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-sheet-bg-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: blur(48px) brightness(0.42) saturate(1.5);
+    transform: scale(1.25);
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-sheet-bg-tint {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      180deg,
+      rgba(10, 10, 16, 0.35) 0%,
+      rgba(10, 10, 16, 0.62) 60%,
+      rgba(8, 8, 12, 0.88) 100%
+    );
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-sheet-header,
+  .player-bar.is-mobile-expanded .player-bar-track,
+  .player-bar.is-mobile-expanded .player-bar-center,
+  .player-bar.is-mobile-expanded .player-bar-actions {
+    position: relative;
+    z-index: 2;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-mini-progress,
+  .player-bar.is-mobile-expanded .player-bar-mini-play,
+  .player-bar.is-mobile-expanded .player-bar-sheet-handle {
+    display: none;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-sheet-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    max-width: 720px;
+    margin: 0 auto;
+    flex-shrink: 0;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-sheet-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-sheet-eyebrow {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.72);
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-sheet-queue {
+    position: relative;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-sheet-badge {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #1db954;
+    color: #0b140e;
+    font-size: 10px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-track {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    column-gap: 14px;
+    row-gap: 18px;
+    flex: 1 0 auto;
+    width: 100%;
+    max-width: 440px;
+    margin: auto;
+    cursor: default;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-track-trigger {
+    display: contents;
+    cursor: default;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-cover {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: clamp(170px, 34vh, 300px);
+    height: clamp(170px, 34vh, 300px);
+    border-radius: 22px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    transform: scale(1);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    transition:
+      transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.45s ease;
+  }
+
+  .player-bar.is-mobile-expanded.is-paused .player-bar-cover {
+    transform: scale(0.88);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-track-text {
+    grid-column: 1;
+    gap: 4px;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-title {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-artist {
+    font-size: 14.5px;
+    color: rgba(255, 255, 255, 0.72);
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-track-actions {
+    grid-column: 2;
+    gap: 6px;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-center {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: 480px;
+    margin: 0 auto;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-seek {
+    order: 1;
+    gap: 10px;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-seek input[type="range"] {
+    height: 24px;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-seek input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(
+      to right,
+      rgba(255, 255, 255, 0.92) 0%,
+      rgba(255, 255, 255, 0.92) var(--progress, 0%),
+      rgba(255, 255, 255, 0.22) var(--progress, 0%),
+      rgba(255, 255, 255, 0.22) 100%
+    );
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-seek input[type="range"]::-webkit-slider-thumb {
+    width: 14px;
+    height: 14px;
+    margin-top: -4px;
+    background: #ffffff;
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.65);
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-time {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: rgba(255, 255, 255, 0.72);
+    width: 40px;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-stream {
+    order: 2;
+    font-size: 11px;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-buttons {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+    gap: 24px;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-buttons .btn-icon.active {
+    color: var(--ambient-accent, #1db954);
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-buttons .btn-play {
+    width: 56px;
+    height: 56px;
+    background: #ffffff;
+    box-shadow: 0 8px 28px rgba(255, 255, 255, 0.28);
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-actions {
+    display: flex;
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: 480px;
+    margin: 0 auto;
+    gap: 12px;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-actions > .btn-glass,
+  .player-bar.is-mobile-expanded .player-bar-volume {
+    min-height: 40px;
+    padding: 6px 14px !important;
+    border-radius: 500px;
+    background: rgba(255, 255, 255, 0.1);
+    backdrop-filter: blur(22px) saturate(170%);
+    -webkit-backdrop-filter: blur(22px) saturate(170%);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+
+  .player-bar.is-mobile-expanded .player-bar-queue-label {
+    display: inline;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-main);
+  }
+}
+
+
 /* Skipped-track notification. Sits under the title bar so it never covers the
    playlist rows or the transport. */
 .track-toast {
@@ -2663,12 +3032,12 @@ a {
   gap: 12px;
   max-width: 460px;
   padding: 12px 14px;
-  background: rgba(15, 15, 15, 0.75);
-  border: 1px solid rgba(248, 113, 113, 0.45);
-  border-radius: 12px;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  background: rgba(24, 23, 33, 0.86);
+  border: 1px solid var(--lg-border);
+  border-radius: 14px;
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 18px 44px rgba(0, 0, 0, 0.65);
   animation: fadeIn 0.2s ease-out;
 }
 
@@ -2735,12 +3104,12 @@ a {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  background: rgba(18, 18, 22, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(24, 23, 33, 0.86);
+  border: 1px solid var(--lg-border);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 18px 44px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
 }
 
 .song-menu-empty {
@@ -3036,7 +3405,7 @@ a {
 }
 
 /* Modal shell. Shared by the import and create-playlist dialogs. */
-./* Create-playlist button, sitting with the view tabs. */
+/* Create-playlist button, sitting with the view tabs. */
 .app-create-playlist {
   display: flex;
   align-items: center;
@@ -3061,6 +3430,16 @@ a {
   animation: fadeIn 0.2s ease-out;
 }
 
+.modal,
+.create-playlist-dialog,
+.import-modal-card {
+  background: rgba(24, 23, 33, 0.86);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  border: 1px solid var(--lg-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 18px 44px rgba(0, 0, 0, 0.65);
+}
+
 .create-playlist-dialog {
   width: 420px;
   max-width: 100%;
@@ -3068,7 +3447,6 @@ a {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
 }
 
 .create-playlist-head {
@@ -3573,12 +3951,12 @@ a {
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  background: rgba(18, 18, 22, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(24, 23, 33, 0.86);
+  border: 1px solid var(--lg-border);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 18px 44px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
 }
 
 .lyrics-popover-row {
@@ -4236,6 +4614,19 @@ a {
   .kymo-intro-content,
   .kymo-intro-wordmark {
     opacity: 1;
+    transform: none;
+  }
+
+  .song-eq span {
+    animation: none;
+    transform: scaleY(0.75);
+  }
+
+  .player-bar.is-mobile-expanded,
+  .player-bar.is-mobile-expanded .player-bar-cover,
+  .player-bar.is-mobile-expanded.is-paused .player-bar-cover {
+    animation: none;
+    transition: none;
     transform: none;
   }
 }

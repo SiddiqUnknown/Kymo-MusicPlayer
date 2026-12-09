@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Coffee, Download, ListPlus, Loader2, Music, Play, Plus, PlusSquare, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { ChevronLeft, Coffee, Download, Link2, ListPlus, Loader2, Music, Play, Plus, PlusSquare, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import Sidebar from './components/Sidebar';
-import PlayPulseLogo from './components/PlayPulseLogo';
+import KymoLogo from './components/KymoLogo';
 import ImportModal from './components/ImportModal';
 import CreatePlaylistDialog from './components/CreatePlaylistDialog';
 import DonateModal from './components/DonateModal';
@@ -42,6 +42,7 @@ import {
 } from './services/ipcBridge';
 import { loadPlaylists, savePlaylists, describeLoadFailure, describeSaveFailure } from './services/playlistStore';
 import { detectSource, extractImportUrls, extractSpotifyTrackId } from './services/playlistParser.mjs';
+import { playlistShareFingerprint, shareKymoPlaylist } from './services/kymoShare';
 import { audioPlayer } from './services/audioPlayer';
 import { sanitizeTrackForStorage } from './services/streamUrl';
 import { backfillCovers, dropPlaylistCoverArt, downsizeCoverUrl, lookupArtwork, youtubeThumbnail, youtubeWatchUrl } from './services/coverLookup';
@@ -85,6 +86,29 @@ const HOME_SKELETON_CARDS = 12;
 // channels rather than artists, and fills whatever is left of its budget with
 // similar artists it looks up itself.
 const SEED_ARTIST_COUNT = 5;
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall back to execCommand when clipboard API is blocked in WebView.
+    }
+  }
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.setAttribute('readonly', '');
+  field.style.position = 'fixed';
+  field.style.opacity = '0';
+  document.body.appendChild(field);
+  field.select();
+  const copied = document.execCommand('copy');
+  field.remove();
+  if (!copied) {
+    throw new Error('copy-failed');
+  }
+}
 
 export default function App() {
 
@@ -166,6 +190,7 @@ export default function App() {
   });
   const [connectingSpotify, setConnectingSpotify] = useState(false);
   const [resyncingPlaylistId, setResyncingPlaylistId] = useState(null);
+  const [sharingPlaylistId, setSharingPlaylistId] = useState(null);
 
   // Search field, so the clear button can hand the caret back to it
   const searchInputRef = useRef(null);
@@ -1862,21 +1887,67 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
     const link = song?.sourcePageUrl
       || `https://www.youtube.com/results?search_query=${encodeURIComponent(`${song?.artist || ''} ${song?.title || ''}`.trim())}`;
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(link);
-      } else {
-        const field = document.createElement('textarea');
-        field.value = link;
-        document.body.appendChild(field);
-        field.select();
-        document.execCommand('copy');
-        field.remove();
-      }
+      await copyTextToClipboard(link);
       showToast('Link copied');
     } catch {
       showToast('Could not copy the link', { tone: 'error' });
     }
   }, []);
+
+  const handleSharePlaylist = useCallback(async (playlist) => {
+    if (!playlist || sharingPlaylistId) return;
+    if (!Array.isArray(playlist.songs) || playlist.songs.length === 0) {
+      showToast('Add at least one song before sharing this playlist', { tone: 'error' });
+      return;
+    }
+
+    const fingerprint = playlistShareFingerprint(playlist);
+    if (playlist.shareUrl && playlist.shareFingerprint === fingerprint) {
+      try {
+        await copyTextToClipboard(playlist.shareUrl);
+        showToast('Playlist link copied');
+      } catch {
+        showToast('Could not copy the playlist link', { tone: 'error' });
+      }
+      return;
+    }
+
+    setSharingPlaylistId(playlist.id);
+    try {
+      const result = await shareKymoPlaylist(playlist);
+      if (!result.ok) {
+        const message = result.reason === 'timeout'
+          ? 'Sharing timed out. Try again.'
+          : result.reason === 'network-error'
+            ? 'Could not reach the share server. Check your connection.'
+            : result.reason === 'empty-playlist'
+              ? 'Add at least one song before sharing this playlist'
+              : 'Could not share playlist. Try again.';
+        showToast(message, { tone: 'error' });
+        return;
+      }
+
+      setPlaylists((prev) => prev.map((pl) => (
+        pl.id === playlist.id
+          ? { ...pl, shareUrl: result.url, shareFingerprint: fingerprint }
+          : pl
+      )));
+      setSelectedPlaylist((prev) => (
+        prev?.id === playlist.id
+          ? { ...prev, shareUrl: result.url, shareFingerprint: fingerprint }
+          : prev
+      ));
+
+      try {
+        await copyTextToClipboard(result.url);
+        showToast('Playlist link copied');
+      } catch {
+        showToast('Playlist shared, but could not copy link', { tone: 'error' });
+      }
+    } finally {
+      setSharingPlaylistId(null);
+    }
+  }, [sharingPlaylistId]);
 
   // Liking is a toggle, not an add: it reads and writes the same playlist that
   // addSongToPlaylist owns, so the heart can never disagree with the library.
@@ -1932,7 +2003,7 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
           aria-hidden="true"
         >
           <div className={`kymo-intro-content${introPhase !== 'waiting' ? ' is-active' : ''}`}>
-            <PlayPulseLogo size={76} mode="intro" animate={introPhase !== 'waiting'} />
+            <KymoLogo size={76} mode="intro" animate={introPhase !== 'waiting'} />
             <span className="kymo-intro-wordmark">Kymo</span>
           </div>
         </div>
@@ -1944,6 +2015,10 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
 
       {/* Title Bar (Clean & Minimalist Drag Area) */}
       <div className="title-bar">
+        <div className="title-bar-brand">
+          <KymoLogo size={16} mode="static" />
+          <span className="title-bar-title">Kymo</span>
+        </div>
         <div className="title-bar-actions">
           <button className="window-button" onClick={() => window.siddtifyApi?.window.minimize()} aria-label="Minimize">&#x2012;</button>
           <button className="window-button" onClick={() => window.siddtifyApi?.window.maximize()} aria-label="Maximize">&#x25FB;</button>
@@ -2012,7 +2087,7 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
                 <div className="app-view-body app-view-body-home">
                   <header className="mobile-home-header">
                     <div className="mobile-home-brand">
-                      <PlayPulseLogo size={28} />
+                      <KymoLogo size={28} />
                       <div className="mobile-home-titles">
                         <span className="mobile-home-eyebrow">Kymo</span>
                         <h1 className="mobile-home-greeting">{getGreeting()}</h1>
@@ -2497,6 +2572,18 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
                         >
                           <ListPlus size={15} aria-hidden="true" />
                           <span>Add Links</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-glass"
+                          onClick={() => handleSharePlaylist(selectedPlaylist)}
+                          disabled={!selectedPlaylist || Boolean(sharingPlaylistId) || (playlistSongs?.length ?? 0) === 0}
+                          title="Create a shareable Kymo link and copy it"
+                        >
+                          {sharingPlaylistId === selectedPlaylist?.id
+                            ? <Loader2 size={15} className="is-spinning" aria-hidden="true" />
+                            : <Link2 size={15} aria-hidden="true" />}
+                          <span>{sharingPlaylistId === selectedPlaylist?.id ? 'Sharing...' : 'Copy Link'}</span>
                         </button>
                         <button
                           className="btn-glass"

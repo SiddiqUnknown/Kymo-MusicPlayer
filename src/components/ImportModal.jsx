@@ -61,7 +61,7 @@ export default function ImportModal({
         </div>
 
         <p style={{ color: 'var(--text-muted)', fontSize: '13.5px', lineHeight: '1.5', margin: 0 }}>
-          Paste a Spotify, YouTube, SoundCloud, or Bandcamp playlist link — or paste{' '}
+          Paste a Kymo, Spotify, YouTube, SoundCloud, or Bandcamp playlist link — or paste{' '}
           <strong>multiple YouTube video links (one per line)</strong> to build or expand a playlist.
         </p>
 
@@ -120,7 +120,7 @@ export default function ImportModal({
               id="import-urls-input"
               rows={3}
               className="import-modal-field import-modal-textarea"
-              placeholder={'https://www.youtube.com/watch?v=...\nhttps://youtu.be/...'}
+              placeholder={'https://kymo-share.kymo-music.workers.dev/p/...\nhttps://www.youtube.com/watch?v=...\nhttps://open.spotify.com/playlist/...'}
               value={url}
               onChange={(e) => onUrlChange(e.target.value)}
               disabled={importing}

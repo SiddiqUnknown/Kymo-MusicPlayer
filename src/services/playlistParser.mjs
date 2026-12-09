@@ -1,3 +1,5 @@
+import { extractKymoPlaylistId, isKymoShareUrl, kymoShareUrl } from './kymoShare.js';
+
 // The address forms YouTube uses: a watch link, a live link, shorts, a
 // playlist, an embed, a channel, and the short youtu.be form.
 //
@@ -74,15 +76,16 @@ export function extractImportUrls(input) {
     if (!cleaned) continue;
 
     let candidate = cleaned;
-    if (/^(?:(?:www\.|m\.)?youtube\.com\/|youtu\.be\/|open\.spotify\.com\/)/i.test(candidate)) {
+    if (/^(?:(?:www\.|m\.)?youtube\.com\/|youtu\.be\/|open\.spotify\.com\/|kymo-share\.kymo-music\.workers\.dev\/)/i.test(candidate)) {
       candidate = `https://${candidate}`;
     }
 
-    if (!/^https?:\/\//i.test(candidate) && !/^spotify:/i.test(candidate)) {
+    if (!/^https?:\/\//i.test(candidate) && !/^spotify:/i.test(candidate) && !/^kymo:\/\//i.test(candidate)) {
       continue;
     }
 
-    const normalized = normalizeYoutubeUrl(candidate);
+    const kymoId = extractKymoPlaylistId(candidate);
+    const normalized = kymoId ? kymoShareUrl(kymoId) : normalizeYoutubeUrl(candidate);
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
     urls.push(normalized);
@@ -92,6 +95,7 @@ export function extractImportUrls(input) {
 }
 
 export function detectSource(url) {
+  if (isKymoShareUrl(url)) return 'Kymo';
   const value = String(url || '').toLowerCase();
   if (value.includes('spotify.com') || value.startsWith('spotify:')) return 'Spotify';
   if (isYoutubeUrl(url)) return 'YouTube';

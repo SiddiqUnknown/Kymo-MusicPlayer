@@ -13,13 +13,12 @@
 .mobile-back-btn,
 .mobile-home-header,
 .mobile-home-chips,
-.song-menu-backdrop,
-.song-eq {
+.song-menu-backdrop {
   display: none;
 }
 
-/* Transparent button wrapper for cover + title/artist so mobile can expand
-   the Now Playing sheet via keyboard/screen-reader without altering desktop. */
+/* Transparent button wrapper for cover + title/artist so clicking opens
+   the Now Playing sheet on both desktop and mobile. */
 .player-bar-track-trigger {
   background: none;
   border: none;
@@ -32,6 +31,10 @@
   gap: 16px;
   flex: 0 1 auto;
   min-width: 0;
+  cursor: pointer;
+}
+
+.player-bar-track-trigger:disabled {
   cursor: default;
 }
 
@@ -49,16 +52,6 @@
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-@keyframes songEqBar {
-  0%,
-  100% {
-    transform: scaleY(0.32);
-  }
-  50% {
-    transform: scaleY(1);
   }
 }
 
@@ -237,6 +230,8 @@
     border-radius: 0;
     border: none;
     background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     box-shadow: none;
   }
 
@@ -919,35 +914,6 @@
 
   .song-row.is-active .song-title {
     color: #1db954;
-  }
-
-  .song-eq {
-    display: inline-flex;
-    align-items: flex-end;
-    gap: 2px;
-    height: 12px;
-    margin-right: 7px;
-    vertical-align: -1px;
-    flex-shrink: 0;
-  }
-
-  .song-eq span {
-    width: 2.5px;
-    height: 100%;
-    border-radius: 999px;
-    background: #1db954;
-    transform-origin: bottom;
-    animation: songEqBar 0.85s ease-in-out infinite;
-  }
-
-  .song-eq span:nth-child(2) {
-    animation-delay: 0.2s;
-    animation-duration: 0.72s;
-  }
-
-  .song-eq span:nth-child(3) {
-    animation-delay: 0.42s;
-    animation-duration: 0.94s;
   }
 
   .song-index {
@@ -1765,11 +1731,6 @@
   .player-bar.is-mobile-expanded,
   .song-menu {
     animation: none;
-  }
-
-  .song-eq span {
-    animation: none;
-    transform: scaleY(0.75);
   }
 
   .player-bar.is-mobile-expanded .player-bar-cover,

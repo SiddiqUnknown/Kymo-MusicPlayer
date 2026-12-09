@@ -179,7 +179,7 @@ function connectSpotifyAccount(parentWindow) {
       width: 520,
       height: 740,
       parent: parentWindow && !parentWindow.isDestroyed() ? parentWindow : undefined,
-      title: 'Connect Spotify Account - SiddTify',
+      title: 'Connect Spotify Account - Kymo',
       autoHideMenuBar: true,
       webPreferences: {
         partition: SPOTIFY_PARTITION,

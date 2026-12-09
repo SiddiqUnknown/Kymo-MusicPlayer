@@ -16,13 +16,12 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
   const [repeat, setRepeat] = useState(audioPlayer.repeat);
   const [streamState, setStreamState] = useState({ resolving: false, provider: null, reason: null });
   const [queueCount, setQueueCount] = useState(() => audioPlayer.getUpNext().length);
-  const [isMobile, setIsMobile] = useState(() => (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(max-width: 768px)').matches
-      : false
-  ));
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const touchStartRef = useRef(null);
+
+  useEffect(() => {
+    if (!currentTrack && mobileExpanded) setMobileExpanded(false);
+  }, [currentTrack, mobileExpanded]);
 
   useEffect(() => {
     if (!mobileExpanded) {
@@ -44,26 +43,6 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
       }
     };
   }, [mobileExpanded]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
-    const mql = window.matchMedia('(max-width: 768px)');
-    const handleChange = (event) => {
-      setIsMobile(event.matches);
-      if (!event.matches) setMobileExpanded(false);
-    };
-    setIsMobile(mql.matches);
-    if (!mql.matches) setMobileExpanded(false);
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', handleChange);
-      return () => mql.removeEventListener('change', handleChange);
-    }
-    if (typeof mql.addListener === 'function') {
-      mql.addListener(handleChange);
-      return () => mql.removeListener(handleChange);
-    }
-    return undefined;
-  }, []);
 
   useEffect(() => {
     const unsubscribe = audioPlayer.subscribe((event, payload) => {
@@ -162,13 +141,9 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
   const handleCloseSheet = useCallback(() => setMobileExpanded(false), []);
 
   const handleTrackClick = useCallback(() => {
-    const matchesMobile = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(max-width: 768px)').matches
-      : false;
-    if (matchesMobile && !mobileExpanded) {
-      setMobileExpanded(true);
-    }
-  }, [mobileExpanded]);
+    if (!currentTrack || mobileExpanded) return;
+    setMobileExpanded(true);
+  }, [currentTrack, mobileExpanded]);
 
   const handleQueueTrigger = useCallback(() => {
     setMobileExpanded(false);
@@ -307,10 +282,11 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
           type="button"
           className="player-bar-track-trigger"
           onClick={handleTrackClick}
+          disabled={!hasTrack}
           onMouseDown={(event) => {
-            if (!isMobile || mobileExpanded) event.preventDefault();
+            if (mobileExpanded) event.preventDefault();
           }}
-          tabIndex={isMobile && !mobileExpanded ? 0 : -1}
+          tabIndex={hasTrack && !mobileExpanded ? 0 : -1}
           aria-label="Expand Now Playing"
           aria-expanded={mobileExpanded}
         >

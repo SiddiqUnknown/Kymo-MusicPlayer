@@ -109,7 +109,7 @@ const createWindow = async () => {
     frame: false,
     transparent: false,
     titleBarStyle: 'hidden',
-    title: 'SiddTify',
+    title: 'Kymo',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -119,9 +119,8 @@ const createWindow = async () => {
       backgroundThrottling: true
     },
     backgroundColor: '#23212c',
-    show: false
-    // No icon: assets/ does not exist, and naming a missing file only earns a
-    // native_image warning on every launch. Electron falls back to its default.
+    show: false,
+    icon: path.join(__dirname, '..', 'assets', 'icon.png')
   });
 
   mainWindow.on('minimize', () => {
@@ -459,7 +458,7 @@ ipcMain.handle('spotify:fetchTrack', async (event, url) => {
   try {
     const response = await fetch(spotifyOembedUrl(raw), {
       signal: AbortSignal.timeout(12000),
-      headers: { 'User-Agent': 'SiddTify/1.0 (Electron desktop app)', Accept: 'application/json' }
+      headers: { 'User-Agent': 'Kymo/1.0 (Desktop app)', Accept: 'application/json' }
     });
     if (!response.ok) return { success: false, reason: `http-${response.status}` };
 

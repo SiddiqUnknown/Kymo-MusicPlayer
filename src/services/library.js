@@ -1,4 +1,5 @@
 import { extractSpotifyPlaylistId } from './playlistParser.mjs';
+import { extractKymoPlaylistId } from './kymoShare.js';
 import { sanitizeTrackForStorage } from './streamUrl.js';
 
 // Library mutation rules, kept pure so they can be exercised without React.
@@ -237,6 +238,11 @@ export function findPlaylistBySourceUrl(playlists, sourceUrl) {
   const spotifyId = extractSpotifyPlaylistId(needle);
   if (spotifyId) {
     return playlists.find((playlist) => extractSpotifyPlaylistId(playlist?.sourceUrl) === spotifyId) || null;
+  }
+
+  const kymoId = extractKymoPlaylistId(needle);
+  if (kymoId) {
+    return playlists.find((playlist) => extractKymoPlaylistId(playlist?.sourceUrl) === kymoId) || null;
   }
 
   return null;

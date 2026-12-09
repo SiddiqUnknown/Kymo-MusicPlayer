@@ -22,7 +22,7 @@
         "decorations": false,
         "transparent": false,
         "shadow": true,
-        "additionalBrowserArgs": "--disable-gpu --js-flags=\"--max-old-space-size=128 --optimize-for-size\" --num-raster-threads=3 --disable-breakpad --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,SkiaGraphite,Vulkan --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-extensions --renderer-process-limit=1 --disk-cache-size=52428800 --media-cache-size=20971520"
+        "additionalBrowserArgs": "--js-flags=\"--max-old-space-size=128 --optimize-for-size\" --num-raster-threads=3 --disable-breakpad --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,SkiaGraphite,Vulkan --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-extensions --renderer-process-limit=1 --disk-cache-size=52428800 --media-cache-size=20971520"
       }
     ],
     "security": {

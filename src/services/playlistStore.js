@@ -56,11 +56,11 @@ export const savePlaylists = async (playlists) => {
 export const describeLoadFailure = (result) => {
   switch (result?.status) {
     case 'unavailable':
-      return 'Playlist saving needs the SiddTify desktop app. Imports work in this session but will not survive a restart.';
+      return 'Playlist saving needs the Kymo desktop app. Imports work in this session but will not survive a restart.';
     case 'corrupt':
-      return `Saved playlists could not be read (${result.reason || 'unrecognised file'})${result.backup ? `; a copy was kept at ${result.backup}` : ''}. SiddTify started from the built-in library.`;
+      return `Saved playlists could not be read (${result.reason || 'unrecognised file'})${result.backup ? `; a copy was kept at ${result.backup}` : ''}. Kymo started from the built-in library.`;
     case 'unreadable':
-      return `Saved playlists could not be opened${result.path ? ` at ${result.path}` : ''} (${result.reason || 'read failed'}). SiddTify started from the built-in library.`;
+      return `Saved playlists could not be opened${result.path ? ` at ${result.path}` : ''} (${result.reason || 'read failed'}). Kymo started from the built-in library.`;
     default:
       return null;
   }
@@ -69,10 +69,10 @@ export const describeLoadFailure = (result) => {
 export const describeSaveFailure = (result) => {
   switch (result?.reason) {
     case BRIDGE_MISSING:
-      return 'Playlist saving needs the SiddTify desktop app. Changes in this session will be lost on restart.';
+      return 'Playlist saving needs the Kymo desktop app. Changes in this session will be lost on restart.';
     case 'EACCES':
     case 'EPERM':
-      return `SiddTify cannot write ${result.path || 'the playlist store'}; the folder may be read-only.`;
+      return `Kymo cannot write ${result.path || 'the playlist store'}; the folder may be read-only.`;
     case 'ENOSPC':
       return 'No space left on the drive to save your playlists.';
     default:
