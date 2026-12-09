@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Info, Link2, X } from 'lucide-react';
 import { PLAYLIST_NAME_MAX } from '../services/library';
 
 export default function ImportModal({
@@ -24,8 +24,20 @@ export default function ImportModal({
   onConnectSpotify,
   onDisconnectSpotify
 }) {
+  const [showInfo, setShowInfo] = useState(false);
   const hasExistingPlaylists = Array.isArray(playlists) && playlists.length > 0;
   const effectiveMode = targetMode === 'existing' && hasExistingPlaylists ? 'existing' : 'new';
+
+  const spotifyLabel = toolStatus?.spotifyConnected ? 'Spotify connected' : 'Spotify ready';
+  const secondaryStatus = toolStatus?.ytDlpInstalled
+    ? { label: 'yt-dlp ready', ready: true }
+    : (toolStatus?.youtubeBuiltin || !toolStatus?.loaded)
+      ? { label: 'YouTube ready', ready: true }
+      : { label: 'YouTube & Spotify', ready: false };
+
+  const engineDetail = toolStatus?.ytDlpInstalled
+    ? (toolStatus.ytDlpLabel || 'yt-dlp')
+    : 'Built-in YouTube engine';
 
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -46,12 +58,11 @@ export default function ImportModal({
         aria-modal="true"
         aria-labelledby="import-modal-title"
         onClick={(e) => e.stopPropagation()}
-        style={{ width: 'min(480px, 100%)', padding: '28px', display: 'flex', flexDirection: 'column', gap: '20px', boxShadow: '0 24px 60px rgba(0,0,0,0.8)' }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Sparkles size={22} color="#1db954" aria-hidden="true" />
-            <h3 id="import-modal-title" style={{ fontSize: '18px', fontWeight: 'bold', margin: 0 }}>Import Links</h3>
+        <div className="import-modal-header">
+          <div className="import-modal-heading">
+            <Link2 size={20} color="#1db954" aria-hidden="true" />
+            <h3 id="import-modal-title" className="import-modal-title">Import links</h3>
           </div>
           {!importing && (
             <button type="button" className="btn-icon" onClick={onClose} aria-label="Close import dialog">
@@ -60,160 +71,155 @@ export default function ImportModal({
           )}
         </div>
 
-        <p style={{ color: 'var(--text-muted)', fontSize: '13.5px', lineHeight: '1.5', margin: 0 }}>
-          Paste a Kymo, Spotify, YouTube, SoundCloud, or Bandcamp playlist link — or paste{' '}
-          <strong>multiple YouTube video links (one per line)</strong> to build or expand a playlist.
-        </p>
-
-        {toolStatus?.loaded && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px', color: 'var(--text-muted)', padding: '10px 12px', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-              <span>
-                Spotify:{' '}
-                <strong style={{ color: '#1db954' }}>
-                  {toolStatus.spotifyConnected
-                    ? 'Account connected (public & private)'
-                    : toolStatus.spotifyTokenConfigured
-                      ? 'Web API token configured'
-                      : 'Full playlist import ready (public)'}
-                </strong>
-              </span>
-              {canConnectSpotify && (
-                toolStatus.spotifyConnected ? (
-                  <button
-                    type="button"
-                    className="btn-glass"
-                    onClick={onDisconnectSpotify}
-                    disabled={importing || connectingSpotify}
-                    style={{ padding: '4px 10px', fontSize: '11px' }}
-                  >
-                    Disconnect
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-glass"
-                    onClick={onConnectSpotify}
-                    disabled={importing || connectingSpotify}
-                    style={{ padding: '4px 10px', fontSize: '11px' }}
-                  >
-                    {connectingSpotify ? 'Connecting...' : 'Connect Spotify'}
-                  </button>
-                )
-              )}
-            </div>
-            <span>
-              yt-dlp (YouTube/SoundCloud/Bandcamp):{' '}
-              <strong style={{ color: toolStatus.ytDlpInstalled ? '#1db954' : '#eab308' }}>
-                {toolStatus.ytDlpInstalled ? toolStatus.ytDlpLabel : 'not detected'}
-              </strong>
-            </span>
-          </div>
-        )}
-
         <form onSubmit={onSubmit} className="import-modal-form">
-          <div className="import-modal-group">
-            <label htmlFor="import-urls-input" className="import-modal-label">
-              Playlist or video links (one per line)
-            </label>
-            <textarea
-              id="import-urls-input"
-              rows={3}
-              className="import-modal-field import-modal-textarea"
-              placeholder={'https://kymo-share.kymo-music.workers.dev/p/...\nhttps://www.youtube.com/watch?v=...\nhttps://open.spotify.com/playlist/...'}
-              value={url}
-              onChange={(e) => onUrlChange(e.target.value)}
-              disabled={importing}
-            />
+          <textarea
+            id="import-urls-input"
+            rows={3}
+            className="import-modal-field import-modal-textarea"
+            aria-label="Paste playlist or video links, one per line"
+            placeholder="Paste playlist or video links, one per line"
+            value={url}
+            onChange={(e) => onUrlChange(e.target.value)}
+            disabled={importing}
+          />
+
+          <div className="import-modal-status-row">
+            <div className="import-modal-status-items">
+              <span className="import-modal-status-item">
+                <span className="import-modal-status-dot is-ready" aria-hidden="true" />
+                <span>{spotifyLabel}</span>
+              </span>
+              <span className="import-modal-status-item">
+                <span
+                  className={`import-modal-status-dot${secondaryStatus.ready ? ' is-ready' : ' is-neutral'}`}
+                  aria-hidden="true"
+                />
+                <span>{secondaryStatus.label}</span>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className={`btn-icon import-modal-info-btn${showInfo ? ' is-active' : ''}`}
+              onClick={() => setShowInfo((prev) => !prev)}
+              aria-label="Import info"
+              aria-expanded={showInfo}
+              aria-controls="import-modal-info-panel"
+            >
+              <Info size={18} aria-hidden="true" />
+            </button>
           </div>
 
-          <div className="import-modal-group">
-            <span className="import-modal-label" id="import-destination-label">Destination</span>
-            <div className="import-modal-mode-group" role="radiogroup" aria-labelledby="import-destination-label">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={effectiveMode === 'new'}
-                className={`import-modal-mode-btn${effectiveMode === 'new' ? ' is-active' : ''}`}
-                disabled={importing}
-                onClick={() => onTargetModeChange?.('new')}
-              >
-                Create new playlist
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={effectiveMode === 'existing'}
-                className={`import-modal-mode-btn${effectiveMode === 'existing' ? ' is-active' : ''}`}
-                disabled={importing || !hasExistingPlaylists}
-                onClick={() => onTargetModeChange?.('existing')}
-              >
-                Add to existing
-              </button>
-            </div>
-          </div>
-
-          {effectiveMode === 'new' ? (
-            <div className="import-modal-group">
-              <label htmlFor="import-playlist-name" className="import-modal-label">
-                Playlist name (optional)
-              </label>
-              <input
-                id="import-playlist-name"
-                type="text"
-                className="import-modal-field"
-                placeholder="e.g. ASMR Tidur"
-                maxLength={PLAYLIST_NAME_MAX}
-                value={playlistName}
-                onChange={(e) => onPlaylistNameChange?.(e.target.value)}
-                disabled={importing}
-              />
-            </div>
-          ) : (
-            <div className="import-modal-group">
-              <label htmlFor="import-target-playlist" className="import-modal-label">
-                Add songs to playlist
-              </label>
-              <select
-                id="import-target-playlist"
-                className="import-modal-field import-modal-select"
-                value={targetPlaylistId || playlists[0]?.id || ''}
-                onChange={(e) => onTargetPlaylistIdChange?.(e.target.value)}
-                disabled={importing}
-              >
-                {playlists.map((pl) => (
-                  <option key={pl.id} value={pl.id}>
-                    {pl.name} ({pl.songs?.length ?? 0})
-                  </option>
-                ))}
-              </select>
+          {showInfo && (
+            <div id="import-modal-info-panel" className="import-modal-info-panel">
+              <p className="import-modal-info-copy">
+                Supports Kymo share links, Spotify playlists &amp; tracks, and YouTube videos or playlists
+                {toolStatus?.ytDlpInstalled ? ', plus SoundCloud & Bandcamp via yt-dlp.' : '.'}
+              </p>
+              <div className="import-modal-info-meta">
+                <span>
+                  Engine: <strong>{engineDetail}</strong>
+                </span>
+                {canConnectSpotify && (
+                  toolStatus?.spotifyConnected ? (
+                    <button
+                      type="button"
+                      className="btn-glass import-modal-spotify-btn"
+                      onClick={onDisconnectSpotify}
+                      disabled={importing || connectingSpotify}
+                    >
+                      Disconnect
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-glass import-modal-spotify-btn"
+                      onClick={onConnectSpotify}
+                      disabled={importing || connectingSpotify}
+                    >
+                      {connectingSpotify ? 'Connecting...' : 'Connect Spotify'}
+                    </button>
+                  )
+                )}
+              </div>
             </div>
           )}
 
+          <div className="import-modal-mode-group" role="radiogroup" aria-label="Import destination">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={effectiveMode === 'new'}
+              className={`import-modal-mode-btn${effectiveMode === 'new' ? ' is-active' : ''}`}
+              disabled={importing}
+              onClick={() => onTargetModeChange?.('new')}
+            >
+              New playlist
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={effectiveMode === 'existing'}
+              className={`import-modal-mode-btn${effectiveMode === 'existing' ? ' is-active' : ''}`}
+              disabled={importing || !hasExistingPlaylists}
+              onClick={() => onTargetModeChange?.('existing')}
+            >
+              Add to existing
+            </button>
+          </div>
+
+          {effectiveMode === 'new' ? (
+            <input
+              id="import-playlist-name"
+              type="text"
+              className="import-modal-field"
+              placeholder="Playlist name (optional)"
+              aria-label="Playlist name (optional)"
+              maxLength={PLAYLIST_NAME_MAX}
+              value={playlistName}
+              onChange={(e) => onPlaylistNameChange?.(e.target.value)}
+              disabled={importing}
+            />
+          ) : (
+            <select
+              id="import-target-playlist"
+              className="import-modal-field import-modal-select"
+              aria-label="Add songs to playlist"
+              value={targetPlaylistId || playlists[0]?.id || ''}
+              onChange={(e) => onTargetPlaylistIdChange?.(e.target.value)}
+              disabled={importing}
+            >
+              {playlists.map((pl) => (
+                <option key={pl.id} value={pl.id}>
+                  {pl.name} ({pl.songs?.length ?? 0})
+                </option>
+              ))}
+            </select>
+          )}
+
           {importing && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }} role="status">
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'var(--text-muted)' }}>
+            <div className="import-modal-progress" role="status">
+              <div className="import-modal-progress-meta">
                 <span>{statusText}</span>
                 <span>{progress}%</span>
               </div>
-              <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.1)', borderRadius: '3px', overflow: 'hidden' }}>
-                <div style={{ width: `${progress}%`, height: '100%', background: '#1db954', transition: 'width 0.3s ease' }} />
+              <div className="import-modal-progress-track">
+                <div className="import-modal-progress-fill" style={{ width: `${progress}%` }} />
               </div>
             </div>
           )}
 
           {error && !importing && (
-            <p role="alert" style={{ margin: 0, fontSize: '13px', color: '#fb7185' }}>{error}</p>
+            <p role="alert" className="import-modal-error">{error}</p>
           )}
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '4px' }}>
-            {!importing && (
-              <button type="button" className="btn-glass" onClick={onClose}>Cancel</button>
-            )}
-            <button type="submit" className="btn-primary" disabled={importing || !url.trim()}>
-              {importing ? 'Importing...' : effectiveMode === 'existing' ? 'Add to Playlist' : 'Start Import'}
-            </button>
-          </div>
+          <button
+            type="submit"
+            className="btn-primary import-modal-submit"
+            disabled={importing || !url.trim()}
+          >
+            {importing ? 'Importing...' : effectiveMode === 'existing' ? 'Add to playlist' : 'Start import'}
+          </button>
         </form>
       </div>
     </div>

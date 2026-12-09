@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Coffee, Download, Link2, ListPlus, Loader2, Music, Play, Plus, PlusSquare, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { ChevronLeft, Coffee, Download, Music, Play, Plus, PlusSquare, RefreshCw, Search, X } from 'lucide-react';
 import Sidebar from './components/Sidebar';
 import KymoLogo from './components/KymoLogo';
 import ImportModal from './components/ImportModal';
@@ -13,6 +13,8 @@ import ToastHost from './components/ToastHost';
 import UpdateBanner from './components/UpdateBanner';
 import AmbientBackground from './components/AmbientBackground';
 import SearchView from './components/SearchView';
+import LibraryView from './components/LibraryView';
+import PlaylistHeaderActions from './components/PlaylistHeaderActions';
 import EditPlaylistDialog from './components/EditPlaylistDialog';
 import AddToPlaylistMenu from './components/AddToPlaylistMenu';
 import TrackMenu from './components/TrackMenu';
@@ -183,6 +185,8 @@ export default function App() {
   const [toolStatus, setToolStatus] = useState({
     ytDlpInstalled: false,
     ytDlpLabel: null,
+    ytDlpSupported: true,
+    youtubeBuiltin: false,
     spotifyTokenConfigured: false,
     spotifyConnected: false,
     canConnectSpotify: false,
@@ -191,6 +195,7 @@ export default function App() {
   const [connectingSpotify, setConnectingSpotify] = useState(false);
   const [resyncingPlaylistId, setResyncingPlaylistId] = useState(null);
   const [sharingPlaylistId, setSharingPlaylistId] = useState(null);
+  const [playlistMoreMenuOpen, setPlaylistMoreMenuOpen] = useState(false);
 
   // Search field, so the clear button can hand the caret back to it
   const searchInputRef = useRef(null);
@@ -456,6 +461,8 @@ useMediaSession(currentTrack);
       setToolStatus({
         ytDlpInstalled: Boolean(status.data?.ytDlp?.installed),
         ytDlpLabel: status.data?.ytDlp?.label || null,
+        ytDlpSupported: status.data?.ytDlp?.supported !== false,
+        youtubeBuiltin: Boolean(status.data?.youtubeBuiltin),
         spotifyTokenConfigured: Boolean(status.data?.spotifyTokenConfigured),
         spotifyConnected: Boolean(status.data?.spotifyConnected || spotifyAuth?.connected),
         canConnectSpotify: Boolean(spotifyAuth?.supported),
@@ -690,12 +697,17 @@ useMediaSession(currentTrack);
     goToView(view);
   }, [goToView, openPlaylist]);
 
+  useEffect(() => {
+    setPlaylistMoreMenuOpen(false);
+  }, [currentView, selectedPlaylist?.id]);
+
   // Ref holding the latest state for Android's synchronous OnBackPressedDispatcher
   // bridge (`window.__siddtifyHandleBack`) without re-registering on every render.
   const backContextRef = useRef(null);
   backContextRef.current = {
     rowMenu,
     addMenu,
+    playlistMoreMenuOpen,
     showImportModal,
     showCreatePlaylist,
     showDonateModal,
@@ -736,6 +748,10 @@ useMediaSession(currentTrack);
       }
       if (ctx.playlistBeingEdited) {
         setPlaylistBeingEdited(null);
+        return true;
+      }
+      if (ctx.playlistMoreMenuOpen) {
+        setPlaylistMoreMenuOpen(false);
         return true;
       }
       if (typeof window.__siddtifyCloseNowPlaying === 'function') {
@@ -1373,8 +1389,9 @@ const handlePlayPlaylistSong = useCallback((song) => {
         showToast(`Re-synced "${targetPlaylist.name}" (${targetPlaylist.songs.length} songs)`);
       } else {
         const importCount = playlists.filter(pl => pl.sourceUrl).length + 1;
+        const now = Date.now();
         targetPlaylist = {
-          id: `imported-${Date.now()}-${importCount}`,
+          id: `imported-${now}-${importCount}`,
           name: importedData.name || `${importedData.source} Playlist ${importCount}`,
           owner: importedData.owner,
           cover: importedData.cover,
@@ -1385,7 +1402,8 @@ const handlePlayPlaylistSong = useCallback((song) => {
           sourceTrackLimit: importedData.sourceTrackLimit,
           source: importedData.source,
           sourceUrl: importedData.sourceUrl || url,
-          importedVia: importedData.via
+          importedVia: importedData.via,
+          createdAt: now
         };
         setPlaylists(prev => [...prev, targetPlaylist]);
       }
@@ -1508,8 +1526,9 @@ const handlePlayPlaylistSong = useCallback((song) => {
       ? `${firstMeta?.source || 'YouTube'} Playlist ${importCount}`
       : (firstMeta?.name || `${firstMeta?.source || 'YouTube'} Playlist ${importCount}`);
     const firstCover = firstMeta?.cover || coveredSongs.find((s) => s?.cover)?.cover;
+    const now = Date.now();
     const newPlaylist = {
-      id: `imported-${Date.now()}-${importCount}`,
+      id: `imported-${now}-${importCount}`,
       name: customName || defaultName,
       owner: urls.length === 1 ? firstMeta?.owner : undefined,
       cover: firstCover,
@@ -1522,7 +1541,8 @@ const handlePlayPlaylistSong = useCallback((song) => {
       sourceTrackLimit: urls.length === 1 ? (firstMeta?.sourceTrackLimit ?? null) : null,
       source: firstMeta?.source || 'YouTube',
       sourceUrl: urls.length === 1 ? (firstMeta?.sourceUrl || urls[0]) : undefined,
-      importedVia: firstMeta?.via
+      importedVia: firstMeta?.via,
+      createdAt: now
     };
 
     setPlaylists(prev => [...prev, newPlaylist]);
@@ -2402,30 +2422,14 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
                )}
 
               {currentView === 'library' && (
-                <div className="app-view-body">
-                  <div className="library-header">
-                    <h1 className="app-view-title">Your Library</h1>
-                    <div className="mobile-only-actions">
-                      <button type="button" className="btn-glass" onClick={handleOpenCreatePlaylist}>
-                        <Plus size={15} />
-                        <span>New</span>
-                      </button>
-                      <button type="button" className="btn-glass" onClick={handleShowImportModal}>
-                        <PlusSquare size={15} />
-                        <span>Import</span>
-                      </button>
-                    </div>
-                  </div>
-                  <div className="card-grid">
-                    {playlists.map(pl => (
-                      <div key={pl.id} className="card-hover glass playlist-card" onClick={() => openPlaylist(pl)}>
-                        <img src={playlistCover(pl) || undefined} alt="" className="playlist-card-cover" />
-                        <h3 className="playlist-card-title">{pl.name}</h3>
-                        <p className="playlist-card-description">{pl.description}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <LibraryView
+                  playlists={playlists}
+                  offlineIds={offlineIds}
+                  playedEntries={playedEntries}
+                  onOpenPlaylist={openPlaylist}
+                  onCreatePlaylist={handleOpenCreatePlaylist}
+                  onImportLinks={handleShowImportModal}
+                />
               )}
 
               {currentView === 'downloads' && (
@@ -2556,101 +2560,24 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
                          {selectedPlaylist?.source && ` • ${selectedPlaylist.source}`}
                          {selectedPlaylist?.trackTotal ? ` • ${selectedPlaylist.trackTotal} songs total` : ''}
                        </p>
-                      <div className="playlist-header-actions">
-                        <button
-                          className="btn-primary playlist-play-all"
-                          disabled={playableSongs.length === 0}
-                          onClick={handlePlayAll}
-                        >
-                          Play All
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-glass"
-                          onClick={() => selectedPlaylist && openImportModalForPlaylist(selectedPlaylist.id)}
-                          title="Add YouTube or Spotify links to this playlist"
-                        >
-                          <ListPlus size={15} aria-hidden="true" />
-                          <span>Add Links</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-glass"
-                          onClick={() => handleSharePlaylist(selectedPlaylist)}
-                          disabled={!selectedPlaylist || Boolean(sharingPlaylistId) || (playlistSongs?.length ?? 0) === 0}
-                          title="Create a shareable Kymo link and copy it"
-                        >
-                          {sharingPlaylistId === selectedPlaylist?.id
-                            ? <Loader2 size={15} className="is-spinning" aria-hidden="true" />
-                            : <Link2 size={15} aria-hidden="true" />}
-                          <span>{sharingPlaylistId === selectedPlaylist?.id ? 'Sharing...' : 'Copy Link'}</span>
-                        </button>
-                        <button
-                          className="btn-glass"
-                          onClick={() => handleEditPlaylist(selectedPlaylist)}
-                          title="Edit playlist name and description"
-                        >
-                          Edit
-                        </button>
-                        {selectedPlaylist?.sourceUrl && (
-                          <button
-                            className="btn-glass"
-                            onClick={() => handleResyncPlaylist(selectedPlaylist)}
-                            disabled={resyncingPlaylistId === selectedPlaylist.id}
-                            title="Re-sync tracks from source playlist"
-                          >
-                            <RefreshCw size={15} className={resyncingPlaylistId === selectedPlaylist.id ? 'is-spinning' : ''} />
-                            <span>{resyncingPlaylistId === selectedPlaylist.id ? 'Syncing...' : 'Sync'}</span>
-                          </button>
-                        )}
-                        <button
-                          className="btn-glass playlist-offline-button"
-                          onClick={handleDownloadPlaylist}
-                          disabled={playableSongs.length === 0 || offlineProgress !== null}
-                          title={
-                            offlineProgress
-                              ? `Downloading ${offlineProgress.done} of ${offlineProgress.total}`
-                              : 'Download this playlist so it plays without a connection'
-                          }
-                        >
-                          {offlineProgress
-                            ? <Loader2 size={15} className="is-spinning" />
-                            : <Download size={15} />}
-                          <span>
-                            {offlineProgress
-                              ? `Downloading ${offlineProgress.percent}%`
-                              : 'Offline Mode'}
-                          </span>
-                        </button>
-                        {offlineProgress?.total > 0 && (
-                          <span className="playlist-offline-count">
-                            {offlineProgress.done}/{offlineProgress.total}
-                          </span>
-                        )}
-                        {selectedPlaylist && selectedPlaylist.id !== LIKED_SONGS_ID && (
-                          <button
-                            type="button"
-                            className="btn-glass btn-danger-glass"
-                            onClick={() => handleDeletePlaylist(selectedPlaylist.id)}
-                            title="Delete this playlist"
-                          >
-                            <Trash2 size={15} />
-                            <span>Delete</span>
-                          </button>
-                        )}
-                        {selectedPlaylist && selectedPlaylist.id === LIKED_SONGS_ID && (playlistSongs?.length ?? 0) > 0 && (
-                          <button
-                            type="button"
-                            className="btn-glass btn-danger-glass"
-                            onClick={() => handleClearPlaylistSongs(selectedPlaylist.id)}
-                            title="Clear all songs from Liked Songs"
-                          >
-                            <Trash2 size={15} />
-                            <span>Clear</span>
-                          </button>
-                        )}
-
-                      </div>
+                      <PlaylistHeaderActions
+                        selectedPlaylist={selectedPlaylist}
+                        playableCount={playableSongs.length}
+                        songCount={playlistSongs?.length ?? 0}
+                        offlineProgress={offlineProgress}
+                        sharingPlaylistId={sharingPlaylistId}
+                        resyncingPlaylistId={resyncingPlaylistId}
+                        menuOpen={playlistMoreMenuOpen}
+                        onMenuOpenChange={setPlaylistMoreMenuOpen}
+                        onPlayAll={handlePlayAll}
+                        onAddLinks={() => selectedPlaylist && openImportModalForPlaylist(selectedPlaylist.id)}
+                        onDownload={handleDownloadPlaylist}
+                        onCopyLink={() => handleSharePlaylist(selectedPlaylist)}
+                        onEdit={() => handleEditPlaylist(selectedPlaylist)}
+                        onSync={() => handleResyncPlaylist(selectedPlaylist)}
+                        onDelete={() => selectedPlaylist && handleDeletePlaylist(selectedPlaylist.id)}
+                        onClear={() => selectedPlaylist && handleClearPlaylistSongs(selectedPlaylist.id)}
+                      />
                     </div>
                   </div>
 

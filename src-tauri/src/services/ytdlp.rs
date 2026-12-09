@@ -1,6 +1,10 @@
 #[cfg(not(target_os = "android"))]
 use std::env;
 #[cfg(not(target_os = "android"))]
+use std::path::Path;
+#[cfg(target_os = "windows")]
+use std::path::PathBuf;
+#[cfg(not(target_os = "android"))]
 use std::process::Stdio;
 #[cfg(not(target_os = "android"))]
 use std::sync::OnceLock;
@@ -19,24 +23,99 @@ pub struct YtDlpCommand {
 static CACHED_YTDLP: OnceLock<Option<YtDlpCommand>> = OnceLock::new();
 
 #[cfg(not(target_os = "android"))]
+fn find_binary_in_dir(dir: &Path, binaries: &[&str]) -> Option<YtDlpCommand> {
+    for bin in binaries {
+        let full = dir.join(bin);
+        if full.is_file() {
+            return Some(YtDlpCommand {
+                program: full.to_string_lossy().to_string(),
+                prefix_args: Vec::new(),
+            });
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn collect_python_scripts_dirs(base: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.starts_with("python") {
+            out.push(path.join("Scripts"));
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_extra_search_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+
+    if let Ok(exe_path) = env::current_exe() {
+        if let Some(parent) = exe_path.parent() {
+            dirs.push(parent.to_path_buf());
+        }
+    }
+
+    if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+        let local = PathBuf::from(&local_app_data);
+        dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
+
+        let winget_packages = local.join("Microsoft").join("WinGet").join("Packages");
+        if let Ok(entries) = std::fs::read_dir(&winget_packages) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() && entry.file_name().to_string_lossy().to_lowercase().contains("yt-dlp") {
+                    dirs.push(path);
+                }
+            }
+        }
+
+        collect_python_scripts_dirs(&local.join("Programs").join("Python"), &mut dirs);
+        dirs.push(local.join("yt-dlp"));
+    }
+
+    if let Ok(app_data) = env::var("APPDATA") {
+        let roaming = PathBuf::from(&app_data);
+        collect_python_scripts_dirs(&roaming.join("Python"), &mut dirs);
+    }
+
+    if let Ok(user_profile) = env::var("USERPROFILE") {
+        dirs.push(PathBuf::from(user_profile).join("scoop").join("shims"));
+    }
+
+    dirs
+}
+
+#[cfg(not(target_os = "android"))]
 fn resolve_from_path() -> Option<YtDlpCommand> {
-    // Check common binary names
+    // Check common binary names in PATH
     let binaries = ["yt-dlp.exe", "yt-dlp", "youtube-dl.exe", "youtube-dl"];
     if let Ok(path_var) = env::var("PATH") {
         for dir in env::split_paths(&path_var) {
-            for bin in &binaries {
-                let full = dir.join(bin);
-                if full.is_file() {
-                    return Some(YtDlpCommand {
-                        program: full.to_string_lossy().to_string(),
-                        prefix_args: Vec::new(),
-                    });
-                }
+            if let Some(cmd) = find_binary_in_dir(&dir, &binaries) {
+                return Some(cmd);
             }
         }
     }
 
-    // Check python -m yt_dlp
+    // On Windows, also scan common user-local install directories before python fallback
+    #[cfg(target_os = "windows")]
+    {
+        for dir in windows_extra_search_dirs() {
+            if let Some(cmd) = find_binary_in_dir(&dir, &binaries) {
+                return Some(cmd);
+            }
+        }
+    }
+
+    // Check python -m yt_dlp only after checking all binary locations
     let python_candidates = ["python.exe", "python", "py.exe", "py"];
     if let Ok(path_var) = env::var("PATH") {
         for dir in env::split_paths(&path_var) {

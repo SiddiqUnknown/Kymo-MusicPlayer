@@ -8,21 +8,26 @@ use tokio::process::Command;
 #[tauri::command]
 pub async fn tools_status() -> Result<Value, String> {
     let resolved = resolve_ytdlp();
-    let ytdlp_installed = resolved.is_some();
-    let ytdlp_label = if ytdlp_installed {
+    let is_python_fallback = resolved
+        .as_ref()
+        .map(|cmd| !cmd.prefix_args.is_empty())
+        .unwrap_or(false);
+    let (ytdlp_installed, ytdlp_label) = if resolved.is_some() {
         match tokio::time::timeout(Duration::from_secs(4), run_ytdlp(&["--version"])).await {
             Ok(Ok(version)) => {
                 let v = version.trim();
-                if v.is_empty() {
-                    Some("yt-dlp".to_string())
+                let label = if v.is_empty() {
+                    "yt-dlp".to_string()
                 } else {
-                    Some(format!("yt-dlp {}", v))
-                }
+                    format!("yt-dlp {}", v)
+                };
+                (true, Some(label))
             }
-            _ => Some("yt-dlp".to_string()),
+            Ok(Err(_)) if is_python_fallback => (false, None),
+            _ => (true, Some("yt-dlp".to_string())),
         }
     } else {
-        None
+        (false, None)
     };
 
     let spotify_token_configured = std::env::var("SPOTIFY_ACCESS_TOKEN")
@@ -34,8 +39,10 @@ pub async fn tools_status() -> Result<Value, String> {
         "data": {
             "ytDlp": {
                 "installed": ytdlp_installed,
-                "label": ytdlp_label
+                "label": ytdlp_label,
+                "supported": cfg!(not(target_os = "android"))
             },
+            "youtubeBuiltin": true,
             "spotifyTokenConfigured": spotify_token_configured,
             "spotifyConnected": is_spotify_connected()
         }

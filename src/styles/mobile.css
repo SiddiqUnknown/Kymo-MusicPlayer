@@ -9,7 +9,6 @@
 .player-bar-sheet-bg,
 .player-bar-mini-play,
 .player-bar-queue-label,
-.mobile-only-actions,
 .mobile-back-btn,
 .mobile-home-header,
 .mobile-home-chips,
@@ -759,29 +758,42 @@
   }
 
   /* ── Library View ── */
+  .library-view {
+    gap: 14px;
+  }
+
   .library-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    flex-wrap: wrap;
   }
 
-  .mobile-only-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .library-search-input {
+    font-size: 16px;
   }
 
-  .mobile-only-actions .btn-glass {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
+  .library-search-clear {
+    width: 44px;
+    height: 44px;
+  }
+
+  .library-filter-pill {
     min-height: 44px;
-    min-width: 44px;
-    padding: 8px 14px;
-    font-size: 12.5px;
+  }
+
+  .library-sort-btn {
+    min-height: 44px;
+  }
+
+  .library-view-toggle-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .library-pinned-card:hover,
+  .library-list-row:hover {
+    transform: none;
   }
 
   .card-grid {
@@ -881,6 +893,33 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
+  }
+
+  .playlist-actions-wrap {
+    align-items: center;
+    margin-top: 8px;
+  }
+
+  .playlist-actions-row {
+    justify-content: center;
+    width: 100%;
+  }
+
+  .playlist-actions-row .btn-primary:hover,
+  .playlist-actions-row .btn-glass:hover {
+    transform: none;
+  }
+
+  .playlist-more-menu {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    margin-top: 2px;
+    background: rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(22px) saturate(160%);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 12px 28px rgba(0, 0, 0, 0.32);
   }
 
   /* ── Borderless Mobile Song List & Animated Equalizer ── */
@@ -1615,6 +1654,21 @@
     min-height: 44px;
   }
 
+  .import-modal-card .import-modal-submit {
+    min-height: 48px;
+  }
+
+  .import-modal-info-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .import-modal-header .btn-icon {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+
   /* ── Toasts & Notices (above sheet/queue/menu, below modals) ── */
   .toast-stack {
     left: 14px;
@@ -1702,6 +1756,14 @@
 
   .playlist-header-name {
     font-size: 23px;
+  }
+
+  .playlist-actions-row {
+    gap: 8px;
+  }
+
+  .playlist-actions-row .playlist-play-all {
+    padding: 0 18px;
   }
 
   .song-row {
