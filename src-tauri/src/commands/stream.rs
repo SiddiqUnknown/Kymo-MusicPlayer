@@ -47,8 +47,9 @@ const MIN_FULL_AUDIO_SECONDS: f64 = 35.0;
 const CHROME_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+// Desktop prefers m4a/AAC (cheaper to decode in WebKit) before falling back to any audio.
 const YTDLP_DEFAULT_FORMAT: &str =
-    "bestaudio[protocol^=http][protocol!*=m3u8][protocol!*=dash][acodec!=none]/bestaudio[acodec!=none]/best[protocol^=http][protocol!*=m3u8][acodec!=none]/best";
+    "bestaudio[ext=m4a][protocol^=http][protocol!*=m3u8][protocol!*=dash]/bestaudio[acodec^=mp4a][protocol^=http][protocol!*=m3u8][protocol!*=dash]/bestaudio[protocol^=http][protocol!*=m3u8][protocol!*=dash][acodec!=none]/bestaudio[acodec!=none]/best[protocol^=http][protocol!*=m3u8][acodec!=none]/best";
 const YTDLP_ANDROID_FORMAT: &str =
     "bestaudio[protocol^=http][protocol!*=m3u8]/best[protocol^=http][protocol!*=m3u8]";
 
@@ -324,10 +325,21 @@ fn format_bitrate(fmt: &Value) -> f64 {
         .unwrap_or(0.0)
 }
 
+// Desktop playback decodes AAC cheaper than Opus in the webview; Android keeps plain
+// bitrate ordering so its behaviour stays exactly as it was.
+fn aac_rank(fmt: &Value) -> u8 {
+    if cfg!(target_os = "android") {
+        return 0;
+    }
+    let ext = fmt.get("ext").and_then(|e| e.as_str()).unwrap_or("");
+    let acodec = fmt.get("acodec").and_then(|a| a.as_str()).unwrap_or("");
+    u8::from(ext.eq_ignore_ascii_case("m4a") || acodec.to_ascii_lowercase().starts_with("mp4a"))
+}
+
 pub fn pick_playable_audio_url(entry: &Value) -> Option<String> {
     if let Some(formats) = entry.get("formats").and_then(|f| f.as_array()) {
-        let mut audio_only: Vec<(f64, String)> = Vec::new();
-        let mut progressive: Vec<(f64, String)> = Vec::new();
+        let mut audio_only: Vec<(u8, f64, String)> = Vec::new();
+        let mut progressive: Vec<(u8, f64, String)> = Vec::new();
 
         for fmt in formats {
             let Some(url) = fmt.get("url").and_then(|u| u.as_str()).map(str::trim).filter(|s| !s.is_empty()) else {
@@ -343,21 +355,22 @@ pub fn pick_playable_audio_url(entry: &Value) -> Option<String> {
             }
 
             let br = format_bitrate(fmt);
+            let rank = aac_rank(fmt);
             let has_audio = acodec.map(|a| !a.eq_ignore_ascii_case("none") && !a.is_empty()).unwrap_or(false);
             if has_audio && vcodec.eq_ignore_ascii_case("none") {
-                audio_only.push((br, url.to_string()));
+                audio_only.push((rank, br, url.to_string()));
             } else if has_audio {
-                progressive.push((br, url.to_string()));
+                progressive.push((rank, br, url.to_string()));
             }
         }
 
         if !audio_only.is_empty() {
-            audio_only.sort_by(|a, b| b.0.total_cmp(&a.0));
-            return Some(audio_only.remove(0).1);
+            audio_only.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)));
+            return Some(audio_only.remove(0).2);
         }
         if !progressive.is_empty() {
-            progressive.sort_by(|a, b| b.0.total_cmp(&a.0));
-            return Some(progressive.remove(0).1);
+            progressive.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)));
+            return Some(progressive.remove(0).2);
         }
     }
 
@@ -1175,6 +1188,58 @@ mod tests {
         assert_eq!(
             pick_playable_audio_url(&entry).as_deref(),
             Some("https://rr1.googlevideo.com/videoplayback?itag=18")
+        );
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn pick_playable_prefers_m4a_over_higher_bitrate_webm() {
+        let entry = json!({
+            "formats": [
+                {
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=251",
+                    "ext": "webm",
+                    "protocol": "https",
+                    "acodec": "opus",
+                    "vcodec": "none",
+                    "abr": 160
+                },
+                {
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=140",
+                    "ext": "m4a",
+                    "protocol": "https",
+                    "acodec": "mp4a.40.2",
+                    "vcodec": "none",
+                    "abr": 128
+                }
+            ]
+        });
+
+        assert_eq!(
+            pick_playable_audio_url(&entry).as_deref(),
+            Some("https://rr1.googlevideo.com/videoplayback?itag=140")
+        );
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn pick_playable_falls_back_to_webm_when_m4a_missing() {
+        let entry = json!({
+            "formats": [
+                {
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=251",
+                    "ext": "webm",
+                    "protocol": "https",
+                    "acodec": "opus",
+                    "vcodec": "none",
+                    "abr": 160
+                }
+            ]
+        });
+
+        assert_eq!(
+            pick_playable_audio_url(&entry).as_deref(),
+            Some("https://rr1.googlevideo.com/videoplayback?itag=251")
         );
     }
 
