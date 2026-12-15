@@ -288,6 +288,49 @@ try {
     assert.strictEqual(created[0]._src, 'https://example.com/resolving-b.m4a');
     assert.strictEqual(service.isPlaying, true);
   }
+
+  // 6. The queue changes underneath an in-flight resolve without bumping
+  //    loadGeneration (state restore / in-place queue rewrite). The stale load
+  //    must drop its result and must not leave isResolving stuck true, or the
+  //    play/pause toggle stays dead for the rest of the session.
+  {
+    const { FakeAudio, created } = makeAudioFactory();
+    globalThis.window = {};
+    globalThis.Audio = FakeAudio;
+
+    let releaseResolve;
+    const service = new AudioPlayerService();
+    service.repeat = 'off';
+    service.setStreamResolver(async (t) => {
+      if (t.id === 'race-a') {
+        return new Promise((resolve) => { releaseResolve = resolve; });
+      }
+      return {
+        success: true,
+        data: { audioUrl: `https://example.com/${t.id}.m4a`, provider: 'test' }
+      };
+    });
+
+    const trackA = { id: 'race-a', title: 'Race A', artist: 'A', requiresFullAudio: true };
+    const trackB = { id: 'race-b', title: 'Race B', artist: 'B', audioUrl: 'https://example.com/race-b.m4a', fullLength: true };
+    const loadPromise = service.playSong(trackA, [trackA]);
+    assert.strictEqual(service.isResolving, true, 'Track A is resolving');
+
+    // Same generation, different selection: Track A was replaced in place.
+    service.queue = [trackB];
+    service.currentIndex = 0;
+
+    releaseResolve({
+      success: true,
+      data: { audioUrl: 'https://example.com/race-a.m4a', provider: 'test' }
+    });
+    const loadedA = await loadPromise;
+    await wait(10);
+
+    assert.strictEqual(loadedA, null, 'a resolution for a replaced queue entry is dropped');
+    assert.strictEqual(service.isResolving, false, 'isResolving is cleared when the queue moved on');
+    assert.strictEqual(created[0]._src, '', 'the stale resolution is not loaded into <audio>');
+  }
 } finally {
   if (prevWindow === undefined) delete globalThis.window;
   else globalThis.window = prevWindow;

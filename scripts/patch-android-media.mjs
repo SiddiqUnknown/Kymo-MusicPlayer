@@ -57,7 +57,6 @@ class MediaPlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var noisyReceiverRegistered = false
-    private var isInForeground = false
     private var isDestroyed = false
 
     private var currentTitle = "Kymo"
@@ -166,17 +165,21 @@ class MediaPlaybackService : Service() {
         }
         isRunning = true
         when (intent.action) {
-            ACTION_PLAY_PAUSE -> {
+            ACTION_PLAY_PAUSE, ACTION_NEXT, ACTION_PREV -> {
+                if (webViewRef?.get() == null) {
+                    // PendingIntent.getForegroundService() on API 26+ demands a
+                    // startForeground() call even when there is nobody to act on
+                    // the intent, otherwise the OS kills the app.
+                    startForegroundSafe(buildNotification(false))
+                    stopPlaybackService()
+                    return START_NOT_STICKY
+                }
                 if (!isInForeground) startForegroundSafe(buildNotification(isPlaying))
-                dispatchActionToWebView("toggle")
-            }
-            ACTION_NEXT -> {
-                if (!isInForeground) startForegroundSafe(buildNotification(isPlaying))
-                dispatchActionToWebView("next")
-            }
-            ACTION_PREV -> {
-                if (!isInForeground) startForegroundSafe(buildNotification(isPlaying))
-                dispatchActionToWebView("previous")
+                when (intent.action) {
+                    ACTION_PLAY_PAUSE -> dispatchActionToWebView("toggle")
+                    ACTION_NEXT -> dispatchActionToWebView("next")
+                    else -> dispatchActionToWebView("previous")
+                }
             }
             ACTION_STOP -> stopPlaybackService()
             ACTION_UPDATE -> handleUpdate(intent)
@@ -195,6 +198,7 @@ class MediaPlaybackService : Service() {
         isDestroyed = true
         isPlaying = false
         isRunning = false
+        isInForeground = false
         mainHandler.removeCallbacks(detachForegroundRunnable)
         releaseWakeLock()
         releaseWifiLock()
@@ -219,16 +223,16 @@ class MediaPlaybackService : Service() {
         isPlaying = playing
         mediaSession.isActive = true
 
-        if (coverUrl != currentCoverUrl) {
-            currentCoverUrl = coverUrl
-            if (coverUrl.isEmpty()) {
-                cachedCoverUrl = null
-                pendingCoverUrl = null
-                currentAlbumArt = null
-            } else if (coverUrl != cachedCoverUrl) {
-                currentAlbumArt = null
-                loadArtworkAsync(coverUrl)
-            }
+        // Not guarded by "URL changed": a failed download leaves cachedCoverUrl
+        // unset, so the same URL must be able to retry instead of staying blank.
+        currentCoverUrl = coverUrl
+        if (coverUrl.isEmpty()) {
+            cachedCoverUrl = null
+            pendingCoverUrl = null
+            currentAlbumArt = null
+        } else if (coverUrl != cachedCoverUrl && coverUrl != pendingCoverUrl) {
+            currentAlbumArt = null
+            loadArtworkAsync(coverUrl)
         }
 
         updateMediaSession(playing)
@@ -612,6 +616,11 @@ class MediaPlaybackService : Service() {
         @Volatile
         var isRunning: Boolean = false
 
+        // Read from the bridge on the WebView thread: it decides whether an
+        // update can be a plain startService() or must promote to foreground.
+        @Volatile
+        var isInForeground: Boolean = false
+
         var webViewRef: WeakReference<WebView>? = null
 
         fun dispatchActionToWebView(action: String, argMs: Long? = null) {
@@ -675,16 +684,14 @@ class SiddtifyMediaBridge(private val context: Context) {
         }
 
         try {
-            if (isPlaying) {
-                try {
-                    ContextCompat.startForegroundService(appContext, intent)
-                } catch (_: Exception) {
-                    if (MediaPlaybackService.isRunning) {
-                        appContext.startService(intent)
-                    }
-                }
-            } else if (MediaPlaybackService.isRunning) {
+            if (MediaPlaybackService.isRunning) {
+                // The service already holds the foreground slot, so a plain
+                // startService() is enough. Calling startForegroundService()
+                // again from the background risks Android 12+ cancelling the app
+                // with FOREGROUND_SERVICE_DID_NOT_START_IN_TIME.
                 appContext.startService(intent)
+            } else if (isPlaying) {
+                ContextCompat.startForegroundService(appContext, intent)
             }
         } catch (_: Exception) {
             // Avoid crashing WebView if OS restricts background service start.
@@ -776,6 +783,8 @@ class MainActivity : TauriActivity() {
     }
 
     private fun handleRootBack(callback: OnBackPressedCallback) {
+        // The evaluateJavascript callback can arrive after the Activity is gone.
+        if (isDestroyed || isFinishing) return
         if (MediaPlaybackService.isPlaying) {
             moveTaskToBack(true)
             return

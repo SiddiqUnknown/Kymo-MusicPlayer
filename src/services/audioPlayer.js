@@ -908,7 +908,13 @@ export class AudioPlayerService {
 
     const resolution = await this.resolveStream(track, { forceRefresh });
 
-    if (generation !== this.loadGeneration || trackKey(this.queue[this.currentIndex]) !== requestedKey) return null;
+    if (generation !== this.loadGeneration) return null;
+    if (trackKey(this.queue[this.currentIndex]) !== requestedKey) {
+      // The queue moved underneath the resolve (restore, play-now) without
+      // bumping the generation; this load owns isResolving, so clear it here.
+      this.isResolving = false;
+      return null;
+    }
     this.isResolving = false;
 
     if (resolution.track) {

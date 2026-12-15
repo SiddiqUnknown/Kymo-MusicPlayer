@@ -14,7 +14,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "lint:quiet": "eslint . --quiet",
-    "test": "node scripts/verify-download-progress.mjs && node scripts/verify-lyric-sync.mjs && node scripts/verify-shuffle.mjs && node scripts/verify-playback-recovery.mjs && node scripts/verify-import.mjs && node scripts/verify-cover-lookup.mjs && node electron/searchService.js && node electron/streamResolver.js && node electron/trendingService.js && node electron/recommendationService.js && node electron/relatedArtists.js && node electron/ytDlp.js && node electron/playlistSources.js && node electron/spotifyWebPlayer.js && node electron/streamCacheStore.js && node electron/offlineStore.js"
+    "test": "node scripts/verify-download-progress.mjs && node scripts/verify-lyric-sync.mjs && node scripts/verify-shuffle.mjs && node scripts/verify-playback-recovery.mjs && node scripts/verify-android-media.mjs && node scripts/verify-import.mjs && node scripts/verify-cover-lookup.mjs && node electron/searchService.js && node electron/streamResolver.js && node electron/trendingService.js && node electron/recommendationService.js && node electron/relatedArtists.js && node electron/ytDlp.js && node electron/playlistSources.js && node electron/spotifyWebPlayer.js && node electron/streamCacheStore.js && node electron/offlineStore.js"
   },
   "keywords": [
     "tauri",

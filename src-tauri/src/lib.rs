@@ -19,6 +19,73 @@ use commands::trending::trending_music;
 use commands::window::{window_close, window_maximize, window_minimize};
 use tauri::Manager;
 
+/// What a single `Range: bytes=...` request asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RangeParse {
+    /// Inclusive byte window inside the file.
+    Valid { start: u64, end: u64 },
+    /// Syntactically fine, but the file has no byte in that window (HTTP 416).
+    Unsatisfiable,
+    /// Not a range this server understands; caller should serve the whole file.
+    Invalid,
+}
+
+/// Parse `bytes=start-end`, `bytes=start-` or `bytes=-suffix` into an
+/// inclusive window, capped to `max_chunk_size` bytes.
+pub fn parse_byte_range(range_header: &str, total_len: u64, max_chunk_size: u64) -> RangeParse {
+    let Some(spec) = range_header.trim().strip_prefix("bytes=") else {
+        return RangeParse::Invalid;
+    };
+
+    let mut parts = spec.trim().split('-');
+    let (Some(start_raw), Some(end_raw), None) = (parts.next(), parts.next(), parts.next()) else {
+        return RangeParse::Invalid;
+    };
+    if start_raw.is_empty() && end_raw.is_empty() {
+        return RangeParse::Invalid;
+    }
+
+    // Suffix range: the last N bytes, still capped so a seek stays a seek.
+    if start_raw.is_empty() {
+        let Ok(suffix) = end_raw.parse::<u64>() else {
+            return RangeParse::Invalid;
+        };
+        if suffix == 0 || total_len == 0 {
+            return RangeParse::Unsatisfiable;
+        }
+        let start = total_len.saturating_sub(suffix.min(max_chunk_size));
+        return RangeParse::Valid {
+            start,
+            end: total_len - 1,
+        };
+    }
+
+    let Ok(start) = start_raw.parse::<u64>() else {
+        return RangeParse::Invalid;
+    };
+    let chunk_end = start.saturating_add(max_chunk_size.saturating_sub(1));
+    let end = if end_raw.is_empty() {
+        chunk_end
+    } else {
+        let Ok(requested_end) = end_raw.parse::<u64>() else {
+            return RangeParse::Invalid;
+        };
+        if start > requested_end {
+            return RangeParse::Unsatisfiable;
+        }
+        requested_end.min(chunk_end)
+    };
+
+    if total_len == 0 || start >= total_len {
+        return RangeParse::Unsatisfiable;
+    }
+
+    RangeParse::Valid {
+        start,
+        end: end.min(total_len - 1),
+    }
+}
+
 fn mime_type_for_path(path: &std::path::Path) -> &'static str {
     match path
         .extension()
@@ -163,27 +230,14 @@ pub fn run() {
             const MAX_CHUNK_SIZE: u64 = 512 * 1024;
 
             if let Some(range_str) = range_header {
-                if let Some(bytes_range) = range_str.strip_prefix("bytes=") {
-                    let parts: Vec<&str> = bytes_range.split('-').collect();
-                    let start = parts.first().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-                    let requested_end = parts
-                        .get(1)
-                        .filter(|s| !s.is_empty())
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .unwrap_or_else(|| {
-                            start
-                                .saturating_add(MAX_CHUNK_SIZE - 1)
-                                .min(total_len.saturating_sub(1))
-                        });
-                    let end = requested_end
-                        .min(start.saturating_add(MAX_CHUNK_SIZE - 1))
-                        .min(total_len.saturating_sub(1));
-
-                    if start <= end && start < total_len {
+                match parse_byte_range(range_str, total_len, MAX_CHUNK_SIZE) {
+                    RangeParse::Valid { start, end } => {
                         use std::io::{Read, Seek, SeekFrom};
                         let length = (end - start + 1) as usize;
                         let mut buffer = vec![0u8; length];
-                        if file.seek(SeekFrom::Start(start)).is_ok() && file.read_exact(&mut buffer).is_ok() {
+                        if file.seek(SeekFrom::Start(start)).is_ok()
+                            && file.read_exact(&mut buffer).is_ok()
+                        {
                             return tauri::http::Response::builder()
                                 .status(tauri::http::StatusCode::PARTIAL_CONTENT)
                                 .header("Access-Control-Allow-Origin", "*")
@@ -198,6 +252,23 @@ pub fn run() {
                                 .unwrap();
                         }
                     }
+                    RangeParse::Unsatisfiable => {
+                        // A syntactically valid range outside the file must be a
+                        // 416, not a silent full-file 200: a player that seeks
+                        // past the end would otherwise re-download everything.
+                        return tauri::http::Response::builder()
+                            .status(tauri::http::StatusCode::RANGE_NOT_SATISFIABLE)
+                            .header("Access-Control-Allow-Origin", "*")
+                            .header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+                            .header("Access-Control-Allow-Headers", "Range, Content-Type, Accept, Origin")
+                            .header("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
+                            .header("Content-Type", content_type)
+                            .header("Accept-Ranges", "bytes")
+                            .header("Content-Range", format!("bytes */{}", total_len))
+                            .body(vec![])
+                            .unwrap();
+                    }
+                    RangeParse::Invalid => {}
                 }
             }
 
@@ -245,4 +316,104 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::{parse_byte_range, RangeParse};
+
+    const MAX: u64 = 512 * 1024;
+
+    fn valid(start: u64, end: u64) -> RangeParse {
+        RangeParse::Valid { start, end }
+    }
+
+    #[test]
+    fn explicit_range_is_kept_as_is() {
+        assert_eq!(parse_byte_range("bytes=0-99", 1000, MAX), valid(0, 99));
+        assert_eq!(parse_byte_range("bytes=100-199", 1000, MAX), valid(100, 199));
+        assert_eq!(parse_byte_range("bytes=0-0", 1000, MAX), valid(0, 0));
+    }
+
+    #[test]
+    fn open_ended_range_is_capped_to_chunk_size() {
+        assert_eq!(
+            parse_byte_range("bytes=100-", 10 * MAX, MAX),
+            valid(100, 100 + MAX - 1)
+        );
+    }
+
+    #[test]
+    fn open_ended_range_stops_at_end_of_file() {
+        assert_eq!(parse_byte_range("bytes=100-", 300, MAX), valid(100, 299));
+        assert_eq!(parse_byte_range("bytes=299-", 300, MAX), valid(299, 299));
+    }
+
+    #[test]
+    fn explicit_range_is_capped_to_chunk_size() {
+        assert_eq!(
+            parse_byte_range("bytes=0-9999999", 2 * MAX, MAX),
+            valid(0, MAX - 1)
+        );
+    }
+
+    #[test]
+    fn explicit_range_is_capped_to_file_length() {
+        assert_eq!(parse_byte_range("bytes=100-5000", 1000, MAX), valid(100, 999));
+    }
+
+    #[test]
+    fn suffix_range_returns_the_last_bytes() {
+        assert_eq!(parse_byte_range("bytes=-100", 1000, MAX), valid(900, 999));
+        assert_eq!(parse_byte_range("bytes=-1", 1000, MAX), valid(999, 999));
+    }
+
+    #[test]
+    fn suffix_range_is_capped_to_chunk_size() {
+        assert_eq!(parse_byte_range("bytes=-1024", 4096, 512), valid(3584, 4095));
+    }
+
+    #[test]
+    fn suffix_range_longer_than_file_returns_its_tail() {
+        assert_eq!(parse_byte_range("bytes=-5000", 1000, 512), valid(488, 999));
+        assert_eq!(parse_byte_range("bytes=-5000", 1000, MAX), valid(0, 999));
+    }
+
+    #[test]
+    fn malformed_ranges_are_invalid() {
+        assert_eq!(parse_byte_range("items=0-10", 1000, MAX), RangeParse::Invalid);
+        assert_eq!(parse_byte_range("bytes=abc-", 1000, MAX), RangeParse::Invalid);
+        assert_eq!(parse_byte_range("bytes=0-abc", 1000, MAX), RangeParse::Invalid);
+        assert_eq!(parse_byte_range("bytes=-", 1000, MAX), RangeParse::Invalid);
+        assert_eq!(parse_byte_range("bytes=0-1-2", 1000, MAX), RangeParse::Invalid);
+        assert_eq!(
+            parse_byte_range("bytes=0-1,3-4", 1000, MAX),
+            RangeParse::Invalid
+        );
+    }
+
+    #[test]
+    fn zero_suffix_is_unsatisfiable() {
+        assert_eq!(parse_byte_range("bytes=-0", 1000, MAX), RangeParse::Unsatisfiable);
+    }
+
+    #[test]
+    fn start_past_end_of_file_is_unsatisfiable() {
+        assert_eq!(parse_byte_range("bytes=1000-", 1000, MAX), RangeParse::Unsatisfiable);
+        assert_eq!(
+            parse_byte_range("bytes=1000-1005", 1000, MAX),
+            RangeParse::Unsatisfiable
+        );
+    }
+
+    #[test]
+    fn start_after_end_is_unsatisfiable() {
+        assert_eq!(parse_byte_range("bytes=10-5", 1000, MAX), RangeParse::Unsatisfiable);
+    }
+
+    #[test]
+    fn empty_file_is_unsatisfiable() {
+        assert_eq!(parse_byte_range("bytes=0-", 0, MAX), RangeParse::Unsatisfiable);
+        assert_eq!(parse_byte_range("bytes=-100", 0, MAX), RangeParse::Unsatisfiable);
+    }
 }
