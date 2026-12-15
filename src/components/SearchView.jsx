@@ -18,6 +18,7 @@ export default function SearchView({
   onPlay,
   likedIds,
   offlineIds,
+  downloadStates = null,
   onToggleLiked,
   onMenu,
   history,
@@ -104,6 +105,8 @@ export default function SearchView({
                 isActive={isSameTrack(track, currentTrack)}
                 isLiked={likedIds.has(track.id)}
                 isOffline={offlineIds.has(track.id)}
+                downloadPercent={downloadStates?.[track.id]?.percent ?? null}
+                downloadStatus={downloadStates?.[track.id]?.status ?? null}
                 onToggleLiked={onToggleLiked}
                 onMenu={onMenu}
                 onSelect={onPlay}

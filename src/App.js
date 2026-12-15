@@ -47,6 +47,7 @@ import { detectSource, extractImportUrls, extractSpotifyTrackId } from './servic
 import { playlistShareFingerprint, shareKymoPlaylist } from './services/kymoShare';
 import { audioPlayer } from './services/audioPlayer';
 import { sanitizeTrackForStorage } from './services/streamUrl';
+import { applyOfflineProgressEvent, createBatchDownloadStates } from './services/downloadProgress';
 import { backfillCovers, dropPlaylistCoverArt, downsizeCoverUrl, lookupArtwork, youtubeThumbnail, youtubeWatchUrl } from './services/coverLookup';
 
 import { isSameTrack } from './services/trackIdentity';
@@ -158,9 +159,10 @@ export default function App() {
   // needs the same set as URLs, which is why it is kept as one source of truth
   // and handed over below rather than resolved twice.
   const [offlineTracks, setOfflineTracks] = useState([]);
-  // { done, total, percent, title } while a download runs, null when idle.
-  const [offlineProgress, setOfflineProgress] = useState(null);
-  const offlineProgressRef = useRef(null);
+  // Per-track download states keyed by track ID: { [id]: { percent, status } }.
+  const [downloadStates, setDownloadStates] = useState({});
+  const activeDownloadRef = useRef(false);
+  const isAnyDownloadActive = Object.keys(downloadStates).length > 0;
 
 // Trending music on the home view. 'loading' | 'done' | 'error'
   const [trendingTracks, setTrendingTracks] = useState([]);
@@ -428,14 +430,29 @@ useMediaSession(currentTrack);
     return () => { cancelled = true; };
   }, []);
 
-  // Progress is pushed per track for the length of a download. The ref keeps the
-  // listener stable so it does not resubscribe on every reading.
+  // Progress is pushed per track for the length of a download.
   useEffect(() => {
     const listen = window.siddtifyApi?.offline?.onProgress;
     if (typeof listen !== 'function') return undefined;
     return listen((progress) => {
-      offlineProgressRef.current = progress;
-      setOfflineProgress(progress);
+      setDownloadStates((prev) => applyOfflineProgressEvent(prev, progress));
+      if (progress?.status === 'done' && progress?.track?.id) {
+        const completed = {
+          ...progress.track,
+          audioUrl: progress.track.audioUrl || offlineAudioUrl(progress.track.id),
+          fullLength: true,
+          offline: true
+        };
+        setOfflineTracks((prev) => {
+          const idx = prev.findIndex((item) => item.id === completed.id);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = completed;
+            return next;
+          }
+          return [...prev, completed];
+        });
+      }
     });
   }, []);
 
@@ -853,6 +870,7 @@ useMediaSession(currentTrack);
   const playlistSongs = Array.isArray(selectedPlaylist?.songs) && selectedPlaylist.songs.length > 0
     ? selectedPlaylist.songs
     : null;
+  const offlineIds = useMemo(() => new Set(offlineTracks.map(entry => entry.id)), [offlineTracks]);
   // Memoized so the row list and the callbacks it depends on keep a stable
   // identity across renders.
   const playableSongs = useMemo(
@@ -865,7 +883,6 @@ useMediaSession(currentTrack);
     () => playlists.filter(playlist => playlist.id !== LIKED_SONGS_ID),
     [playlists]
   );
-  const offlineIds = useMemo(() => new Set(offlineTracks.map(entry => entry.id)), [offlineTracks]);
 
   // The played tracks, rebuilt into full tracks.
   //
@@ -997,7 +1014,7 @@ useMediaSession(currentTrack);
    * last read, and only the main process knows whether the file is still there.
    */
   const handleDownloadPlaylist = useCallback(async () => {
-    if (offlineProgressRef.current || playableSongs.length === 0) return;
+    if (activeDownloadRef.current || playableSongs.length === 0) return;
 
     const missing = playableSongs.filter(song => !offlineIds.has(song.id));
     // Reported alongside anything the main process also skipped, so the count
@@ -1009,12 +1026,18 @@ useMediaSession(currentTrack);
       return;
     }
 
-    const initialProgress = { done: 0, total: missing.length, percent: 0, title: null, phase: 'starting' };
-    offlineProgressRef.current = initialProgress;
-    setOfflineProgress(initialProgress);
+    activeDownloadRef.current = true;
+    setDownloadStates(createBatchDownloadStates(missing.map((song) => song.id)));
     try {
       const result = await downloadOfflineTracks(
-        missing.map(({ id, title, artist, sourcePageUrl }) => ({ id, title, artist, sourcePageUrl }))
+        missing.map(({ id, title, artist, cover, duration, sourcePageUrl }) => ({
+          id,
+          title,
+          artist,
+          cover,
+          duration,
+          sourcePageUrl
+        }))
       );
 
       if (result.ok === false && result.downloaded.length === 0 && result.failed.length === 0) {
@@ -1043,19 +1066,25 @@ useMediaSession(currentTrack);
 
       showToast(parts.join('. ') || 'Everything in this playlist is already available offline');
     } finally {
-      offlineProgressRef.current = null;
-      setOfflineProgress(null);
+      activeDownloadRef.current = false;
+      setDownloadStates({});
     }
   }, [playableSongs, offlineIds]);
 
   const handleDownloadTrack = useCallback(async (track) => {
-    if (!track?.id || offlineProgressRef.current) return;
+    if (!track?.id || activeDownloadRef.current) return;
 
-    const initialProgress = { done: 0, total: 1, percent: 0, title: track.title, phase: 'starting' };
-    offlineProgressRef.current = initialProgress;
-    setOfflineProgress(initialProgress);
+    activeDownloadRef.current = true;
+    setDownloadStates(createBatchDownloadStates([track.id]));
     try {
-      const result = await downloadOfflineTracks([{ id: track.id, title: track.title, artist: track.artist, sourcePageUrl: track.sourcePageUrl }]);
+      const result = await downloadOfflineTracks([{
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        cover: track.cover,
+        duration: track.duration,
+        sourcePageUrl: track.sourcePageUrl
+      }]);
 
       if (result.ok === false && result.downloaded.length === 0) {
         showToast(OFFLINE_FAILURE_MESSAGES[result.reason] || 'Download failed.');
@@ -1072,10 +1101,10 @@ useMediaSession(currentTrack);
         showToast(`Download failed: ${reason}`);
       }
     } finally {
-      offlineProgressRef.current = null;
-      setOfflineProgress(null);
+      activeDownloadRef.current = false;
+      setDownloadStates({});
     }
-  }, [offlineIds]);
+  }, []);
 
   const handleRemoveOfflineTrack = useCallback(async (track) => {
     if (!track?.id) return;
@@ -1144,7 +1173,7 @@ const handlePlayPlaylistSong = useCallback((song) => {
     if (currentView !== 'playlist') return;
     const first = playableSongs[0];
     if (!first || !audioPlayer.streamResolver) return;
-    audioPlayer.resolveStream(first).catch(() => {
+    audioPlayer.resolveStream(first, { background: true }).catch(() => {
       // A failed warm-up is not a failure the user did: the click will retry it.
     });
   }, [currentView, selectedPlaylist?.id]);
@@ -2410,6 +2439,7 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
                   onPlay={handlePlaySearchResult}
                   likedIds={likedIds}
                   offlineIds={offlineIds}
+                  downloadStates={downloadStates}
                   onToggleLiked={handleToggleLiked}
                   onMenu={rowMenu.toggleMenu}
                   history={searchHistory}
@@ -2564,7 +2594,7 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
                         selectedPlaylist={selectedPlaylist}
                         playableCount={playableSongs.length}
                         songCount={playlistSongs?.length ?? 0}
-                        offlineProgress={offlineProgress}
+                        isDownloading={isAnyDownloadActive}
                         sharingPlaylistId={sharingPlaylistId}
                         resyncingPlaylistId={resyncingPlaylistId}
                         menuOpen={playlistMoreMenuOpen}
@@ -2595,10 +2625,11 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
                           key={track.id}
                           track={track}
                           index={idx}
-isActive={isSameTrack(track, currentTrack)}
+                          isActive={isSameTrack(track, currentTrack)}
                           isLiked={likedIds.has(track.id)}
                           isOffline={offlineIds.has(track.id)}
-
+                          downloadPercent={downloadStates[track.id]?.percent ?? null}
+                          downloadStatus={downloadStates[track.id]?.status ?? null}
                           onToggleLiked={handleToggleLiked}
                           onMenu={rowMenu.toggleMenu}
                           onSelect={handlePlayPlaylistSong}
@@ -2660,6 +2691,7 @@ isActive={isSameTrack(track, currentTrack)}
           track={rowMenu.menu.track}
           canRemove={Boolean(selectedPlaylist)}
           isOffline={offlineIds.has(rowMenu.menu.track?.id)}
+          isDownloading={Boolean(downloadStates[rowMenu.menu.track?.id])}
           onAddToQueue={handleAddToQueue}
           onOpenPlaylistPicker={(track, anchor) => {
             rowMenu.closeMenu();

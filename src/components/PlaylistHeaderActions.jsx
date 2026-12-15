@@ -16,7 +16,7 @@ export default function PlaylistHeaderActions({
   selectedPlaylist,
   playableCount = 0,
   songCount = 0,
-  offlineProgress = null,
+  isDownloading = false,
   sharingPlaylistId = null,
   resyncingPlaylistId = null,
   menuOpen = false,
@@ -95,16 +95,16 @@ export default function PlaylistHeaderActions({
         <button
           type="button"
           className="btn-glass playlist-action-icon-btn"
-          disabled={playableCount === 0 || offlineProgress !== null}
+          disabled={playableCount === 0 || isDownloading}
           onClick={() => runMenuAction(onDownload)}
-          aria-label={offlineProgress ? `Downloading ${offlineProgress.percent}%` : 'Download playlist for offline mode'}
+          aria-label={isDownloading ? 'Download in progress' : 'Download playlist for offline mode'}
           title={
-            offlineProgress
-              ? `Downloading ${offlineProgress.done} of ${offlineProgress.total}`
+            isDownloading
+              ? 'Download in progress'
               : 'Download this playlist so it plays without a connection'
           }
         >
-          {offlineProgress
+          {isDownloading
             ? <Loader2 size={18} className="is-spinning" aria-hidden="true" />
             : <Download size={19} aria-hidden="true" />}
         </button>
@@ -122,13 +122,6 @@ export default function PlaylistHeaderActions({
           <MoreHorizontal size={19} aria-hidden="true" />
         </button>
       </div>
-
-      {offlineProgress && (
-        <p className="playlist-actions-progress" role="status">
-          Downloading {offlineProgress.percent}%
-          {offlineProgress.total > 0 ? ` (${offlineProgress.done}/${offlineProgress.total})` : ''}
-        </p>
-      )}
 
       {menuOpen && (
         <div id="playlist-more-menu" className="playlist-more-menu" role="menu">

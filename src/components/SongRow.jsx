@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useRef } from 'react';
-import { Check, Heart, MoreHorizontal } from 'lucide-react';
+import { Check, Heart, Loader2, MoreHorizontal } from 'lucide-react';
 import { formatTime } from '../services/formatTime';
 
 const TOUCH_HINT_DELAY_MS = 90;
@@ -21,8 +21,26 @@ if (typeof window !== 'undefined') {
 // prop must stay referentially stable for the memo to hold.
 // onRemove is optional: its presence is what makes the row a playlist row, and
 // it is what puts "Remove from this playlist" in the menu.
-function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, onMenu, onSelect, onHint, onCancelHint }) {
+function SongRow({
+  track,
+  index,
+  isActive,
+  isLiked,
+  isOffline,
+  downloadPercent = null,
+  downloadStatus = null,
+  onToggleLiked,
+  onMenu,
+  onSelect,
+  onHint,
+  onCancelHint
+}) {
   const touchStartRef = useRef(null);
+  const isDownloading = downloadStatus === 'downloading';
+  const isQueued = downloadStatus === 'queued';
+  const normalizedPercent = Number.isFinite(downloadPercent)
+    ? Math.max(0, Math.min(99, Math.round(downloadPercent)))
+    : 0;
 
   // A track without a direct URL is still playable when the resolver is
   // expected to produce one - that is every search result and yt-dlp import.
@@ -90,7 +108,7 @@ function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, on
 
   return (
     <div
-      className={`song-row${isActive ? ' is-active' : ''}${canPlay ? '' : ' is-unplayable'}`}
+      className={`song-row${isActive ? ' is-active' : ''}${canPlay ? '' : ' is-unplayable'}${isDownloading ? ' is-downloading' : ''}`}
       onClick={handleClick}
       onMouseEnter={handleEnter}
       onTouchStart={handleTouchStart}
@@ -129,6 +147,29 @@ function SongRow({ track, index, isActive, isLiked, isOffline, onToggleLiked, on
           {track.artist}
           {track.previewOnly && <span title="Only the 30-second Spotify preview is available"> · preview</span>}
         </p>
+        {isDownloading && (
+          <div className="song-download-progress">
+            <div
+              className="song-download-bar"
+              role="progressbar"
+              aria-valuenow={normalizedPercent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={`Downloading ${track.title}: ${normalizedPercent}%`}
+            >
+              <span className="song-download-fill" style={{ width: `${normalizedPercent}%` }} />
+            </div>
+            <span className="song-download-label">
+              <Loader2 size={11} className="is-spinning" aria-hidden="true" />
+              <span>{normalizedPercent > 0 ? `${normalizedPercent}%` : 'Starting...'}</span>
+            </span>
+          </div>
+        )}
+        {isQueued && (
+          <div className="song-download-progress is-queued">
+            <span className="song-download-label">Waiting...</span>
+          </div>
+        )}
       </div>
       <span className="song-duration">{formatTime(track.duration)}</span>
       <button

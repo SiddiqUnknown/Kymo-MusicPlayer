@@ -327,64 +327,108 @@ export class AudioPlayerService {
     }
   }
 
+  attachAudioListeners(audio) {
+    audio.addEventListener('timeupdate', () => {
+      if (this.audio !== audio) return;
+      this.notify('timeupdate');
+      this.persistPlaybackState({ immediate: false });
+    });
+    audio.addEventListener('ended', () => {
+      if (this.audio !== audio) return;
+      this.handleEnded();
+    });
+    audio.addEventListener('play', () => {
+      if (this.audio !== audio) return;
+      this.isPlaying = true;
+      this.notify('play');
+    });
+    audio.addEventListener('playing', () => {
+      if (this.audio !== audio) return;
+      if (this.currentTrack) this.clearFailures(this.currentTrack);
+      this.consecutiveFailures = 0;
+    });
+    audio.addEventListener('pause', () => {
+      if (this.audio !== audio) return;
+      this.isPlaying = false;
+      this.notify('pause');
+      this.persistPlaybackState({ immediate: true });
+    });
+    audio.addEventListener('loadedmetadata', () => {
+      if (this.audio !== audio) return;
+      // Backstop for a "full" stream that turns out to be a 30s clip - the
+      // resolver cannot catch it when the provider reported no duration. One
+      // retry, then give up on the track rather than loop.
+      const seconds = audio.duration;
+      const expectedDur = Number(this.currentTrack?.metadataDuration);
+      const isKnownShort = Number.isFinite(expectedDur) && expectedDur > 0 && expectedDur < PREVIEW_MAX_SECONDS;
+      if (!this.currentTrack?.offline && this.currentTrack?.fullLength && !isKnownShort && Number.isFinite(seconds) && seconds > 0 && seconds < PREVIEW_MAX_SECONDS && this.canRetry(this.currentTrack)) {
+        this.retryAndResume(this.currentTrack, { fromError: true });
+        return;
+      }
+      if (this.pendingRestoreTime !== null) {
+        const target = this.pendingRestoreTime;
+        const matchesTrack = !this.pendingRestoreTrackKey
+          || (this.currentTrack && trackKey(this.currentTrack) === this.pendingRestoreTrackKey);
+        this.clearPendingRestore();
+        if (matchesTrack && Number.isFinite(seconds) && seconds > 0) {
+          const clamped = seconds > 1 ? Math.max(0, Math.min(target, seconds - 1)) : 0;
+          audio.currentTime = clamped;
+        }
+      }
+      this.notify('loadedmetadata');
+    });
+    audio.addEventListener('durationchange', () => {
+      if (this.audio !== audio) return;
+      this.notify('durationchange');
+    });
+    audio.addEventListener('error', () => {
+      if (this.audio !== audio) return;
+      const erroredSrc = audio.getAttribute('src');
+      if (!erroredSrc) return;
+      // A resolved URL can still 404, expire or be region blocked. Treat it
+      // as a failed attempt so the track is retried instead of leaving the
+      // player silently stuck on a dead source.
+      if (this.handleMediaError(erroredSrc)) {
+        this.notify('error');
+      }
+    });
+  }
+
   initAudio() {
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && typeof Audio === 'function') {
       this.audio = new Audio();
       this.audio.preload = 'auto';
       this.audio.volume = this.volume;
-      this.audio.addEventListener('timeupdate', () => {
-        this.notify('timeupdate');
-        this.persistPlaybackState({ immediate: false });
-      });
-      this.audio.addEventListener('ended', () => this.handleEnded());
-      this.audio.addEventListener('play', () => {
-        this.isPlaying = true;
-        this.notify('play');
-      });
-      this.audio.addEventListener('playing', () => {
-        if (this.currentTrack) this.clearFailures(this.currentTrack);
-        this.consecutiveFailures = 0;
-      });
-      this.audio.addEventListener('pause', () => {
-        this.isPlaying = false;
-        this.notify('pause');
-        this.persistPlaybackState({ immediate: true });
-      });
-      this.audio.addEventListener('loadedmetadata', () => {
-        // Backstop for a "full" stream that turns out to be a 30s clip - the
-        // resolver cannot catch it when the provider reported no duration. One
-        // retry, then give up on the track rather than loop.
-        const seconds = this.audio.duration;
-        const expectedDur = Number(this.currentTrack?.metadataDuration);
-        const isKnownShort = Number.isFinite(expectedDur) && expectedDur > 0 && expectedDur < PREVIEW_MAX_SECONDS;
-        if (!this.currentTrack?.offline && this.currentTrack?.fullLength && !isKnownShort && Number.isFinite(seconds) && seconds > 0 && seconds < PREVIEW_MAX_SECONDS && this.canRetry(this.currentTrack)) {
-          this.retryAndResume(this.currentTrack, { fromError: true });
-          return;
+      this.attachAudioListeners(this.audio);
+    }
+  }
+
+  resetAudioElement() {
+    this.loadedTrackKey = null;
+    const prev = this.audio;
+    if (typeof Audio === 'function') {
+      // Detach this.audio first so teardown events from the discarded element are ignored.
+      this.audio = null;
+      if (prev) {
+        try {
+          prev.pause();
+          prev.removeAttribute('src');
+        } catch {
+          // Ignore detach errors on mock or uninitialized media elements.
         }
-        if (this.pendingRestoreTime !== null) {
-          const target = this.pendingRestoreTime;
-          const matchesTrack = !this.pendingRestoreTrackKey
-            || (this.currentTrack && trackKey(this.currentTrack) === this.pendingRestoreTrackKey);
-          this.clearPendingRestore();
-          if (matchesTrack && Number.isFinite(seconds) && seconds > 0) {
-            const clamped = seconds > 1 ? Math.max(0, Math.min(target, seconds - 1)) : 0;
-            this.audio.currentTime = clamped;
-          }
-        }
-        this.notify('loadedmetadata');
-      });
-      this.audio.addEventListener('durationchange', () => {
-        this.notify('durationchange');
-      });
-      this.audio.addEventListener('error', () => {
-        const erroredSrc = this.audio.getAttribute('src');
-        if (!erroredSrc) return;
-        // A resolved URL can still 404, expire or be region blocked. Treat it
-        // as a failed attempt so the track is retried instead of leaving the
-        // player silently stuck on a dead source.
-        this.handleMediaError(erroredSrc);
-        this.notify('error');
-      });
+      }
+      const next = new Audio();
+      next.preload = 'auto';
+      next.volume = this.volume;
+      this.audio = next;
+      this.attachAudioListeners(next);
+    } else if (prev) {
+      try {
+        prev.pause();
+        prev.removeAttribute('src');
+      } catch {
+        // Ignore detach errors on mock or uninitialized media elements.
+      }
     }
   }
 
@@ -399,6 +443,7 @@ export class AudioPlayerService {
 
   setQueue(tracks, startIndex = 0) {
     this.hasUserInteracted = true;
+    this.consecutiveFailures = 0;
     this.clearPendingRestore();
     this.restoredDuration = 0;
     this.cancelPrefetch();
@@ -446,12 +491,8 @@ export class AudioPlayerService {
 
     try {
       this.audio.pause();
-      if (this.audio.getAttribute('src')) {
-        this.audio.removeAttribute('src');
-        this.audio.load();
-      }
     } catch {
-      // Ignore detach errors on mock or uninitialized media elements.
+      // Ignore pause errors on mock or uninitialized media elements.
     }
 
     const offline = { ...track, audioUrl: url, fullLength: true, previewOnly: false, offline: true };
@@ -970,12 +1011,8 @@ export class AudioPlayerService {
 
     try {
       this.audio.pause();
-      if (this.audio.getAttribute('src')) {
-        this.audio.removeAttribute('src');
-        this.audio.load();
-      }
     } catch {
-      // Ignore detach errors on mock or uninitialized media elements.
+      // Ignore pause errors on mock or uninitialized media elements.
     }
 
     this.isResolving = false;
@@ -1001,10 +1038,14 @@ export class AudioPlayerService {
   // The stream URL resolved but the media element refused it.
   handleMediaError(erroredSrc = null) {
     const track = this.currentTrack;
-    if (!track) return;
-    if (erroredSrc && track.audioUrl && erroredSrc !== track.audioUrl) return;
+    if (!track || this.isResolving || (erroredSrc && erroredSrc !== track.audioUrl)) {
+      return false;
+    }
     this.resolvedStreams.delete(trackKey(track));
+    this.loadedTrackKey = null;
+    this.resetAudioElement();
     this.retryAndResume(track, { fromError: true });
+    return true;
   }
 
   attemptAudioPlay(retriesLeft = 1) {
@@ -1015,7 +1056,7 @@ export class AudioPlayerService {
 
     playResult.catch((error) => {
       if (error?.name === 'AbortError') return;
-      if (retriesLeft > 0 && this.wantsPlay && playGen === this.loadGeneration && this.audio) {
+      if (error?.name !== 'NotAllowedError' && retriesLeft > 0 && this.wantsPlay && playGen === this.loadGeneration && this.audio) {
         this.cancelPlayRetry();
         this.playRetryTimer = setTimeout(() => {
           this.playRetryTimer = null;
@@ -1026,11 +1067,21 @@ export class AudioPlayerService {
         return;
       }
       console.error('Play failed:', error);
-      if (playGen === this.loadGeneration) {
+      if (playGen !== this.loadGeneration) return;
+      if (error?.name === 'NotAllowedError') {
         this.isPlaying = false;
         this.wantsPlay = false;
         this.notify('pause');
+        return;
       }
+      if (this.wantsPlay && this.currentTrack) {
+        this.handleMediaError(this.currentTrack.audioUrl);
+        return;
+      }
+      this.loadedTrackKey = null;
+      this.isPlaying = false;
+      this.wantsPlay = false;
+      this.notify('pause');
     });
   }
 

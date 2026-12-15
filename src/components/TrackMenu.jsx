@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, ListEnd, ListPlus, Trash2, Link2 } from 'lucide-react';
+import { Download, ListEnd, ListPlus, Loader2, Trash2, Link2 } from 'lucide-react';
 
 const MENU_WIDTH = 240;
 const GAP = 6;
@@ -12,7 +12,7 @@ const EDGE = 8;
 // .app-view scrolls and .song-row is content-visibility'd, so an absolutely
 // positioned dropdown is clipped for the lower rows. "Add to playlist..." hands
 // off to that menu rather than growing a second playlist picker here.
-export default function TrackMenu({ anchor, track, canRemove, isOffline, onAddToQueue, onOpenPlaylistPicker, onRemove, onCopyLink, onDownload, onRemoveDownload, onClose }) {
+export default function TrackMenu({ anchor, track, canRemove, isOffline, isDownloading = false, onAddToQueue, onOpenPlaylistPicker, onRemove, onCopyLink, onDownload, onRemoveDownload, onClose }) {
   const [flipped, setFlipped] = useState(false);
   const ref = useRef(null);
 
@@ -74,7 +74,13 @@ export default function TrackMenu({ anchor, track, canRemove, isOffline, onAddTo
           <span className="song-menu-icon"><ListPlus size={16} /></span>
           <span className="song-menu-name">Add to playlist&hellip;</span>
         </button>
-        {!isOffline && onDownload && (
+        {!isOffline && isDownloading && (
+          <button className="song-menu-item" role="menuitem" disabled aria-disabled="true">
+            <span className="song-menu-icon"><Loader2 size={16} className="is-spinning" aria-hidden="true" /></span>
+            <span className="song-menu-name">Downloading&hellip;</span>
+          </button>
+        )}
+        {!isOffline && !isDownloading && onDownload && (
           <button className="song-menu-item" role="menuitem" onClick={() => choose(() => onDownload(track))}>
             <span className="song-menu-icon"><Download size={16} /></span>
             <span className="song-menu-name">Download for offline</span>

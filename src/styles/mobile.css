@@ -955,6 +955,11 @@
     color: #1db954;
   }
 
+  .song-row.is-downloading {
+    background: rgba(29, 185, 84, 0.1);
+    border-bottom-color: rgba(29, 185, 84, 0.26);
+  }
+
   .song-index {
     display: none;
   }
@@ -1771,6 +1776,15 @@
     gap: 10px;
   }
 
+  .song-download-progress {
+    gap: 6px;
+  }
+
+  .song-download-bar {
+    min-width: 40px;
+    max-width: 112px;
+  }
+
   .song-cover {
     width: 48px;
     height: 48px;
@@ -1793,6 +1807,10 @@
   .player-bar.is-mobile-expanded,
   .song-menu {
     animation: none;
+  }
+
+  .song-download-fill {
+    transition: none;
   }
 
   .player-bar.is-mobile-expanded .player-bar-cover,

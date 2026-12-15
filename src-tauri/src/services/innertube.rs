@@ -2,7 +2,7 @@ use crate::services::invidious::SongResult;
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 const INNERTUBE_SEARCH_URL: &str = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false";
@@ -25,8 +25,8 @@ const IOS_UA: &str =
 
 const VISITOR_DATA_TTL: Duration = Duration::from_secs(30 * 60);
 
-static API_CLIENT: OnceLock<Client> = OnceLock::new();
-static DOWNLOAD_CLIENT: OnceLock<Client> = OnceLock::new();
+static API_CLIENT: OnceLock<RwLock<Client>> = OnceLock::new();
+static DOWNLOAD_CLIENT: OnceLock<RwLock<Client>> = OnceLock::new();
 static VISITOR_DATA_CACHE: OnceLock<Mutex<Option<(Instant, String)>>> = OnceLock::new();
 static LAST_WORKING_PROFILE: OnceLock<Mutex<Option<&'static str>>> = OnceLock::new();
 
@@ -35,29 +35,86 @@ pub struct InnerTubeStream {
     pub audio_url: String,
     pub mime_type: String,
     pub ext: String,
+    pub content_length: Option<u64>,
     pub matched_title: Option<String>,
     pub duration_secs: Option<f64>,
     pub provider: String,
     pub user_agent: String,
 }
 
-fn get_api_client() -> &'static Client {
-    API_CLIENT.get_or_init(|| {
-        Client::builder()
-            .timeout(Duration::from_secs(8))
-            .build()
-            .expect("Failed to build InnerTube API reqwest client")
-    })
+fn build_api_client() -> Client {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(8))
+        .pool_idle_timeout(Duration::from_secs(15))
+        .tcp_keepalive(Duration::from_secs(15))
+        .build()
+        .expect("Failed to build InnerTube API reqwest client")
 }
 
-pub fn get_download_client() -> &'static Client {
-    DOWNLOAD_CLIENT.get_or_init(|| {
-        Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(300))
-            .build()
-            .expect("Failed to build InnerTube download reqwest client")
-    })
+fn get_api_client() -> Client {
+    let lock = API_CLIENT.get_or_init(|| RwLock::new(build_api_client()));
+    match lock.read() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
+
+pub fn reset_api_client() {
+    if let Some(lock) = API_CLIENT.get() {
+        let fresh = build_api_client();
+        match lock.write() {
+            Ok(mut guard) => *guard = fresh,
+            Err(poisoned) => *poisoned.into_inner() = fresh,
+        }
+    } else {
+        let _ = API_CLIENT.get_or_init(|| RwLock::new(build_api_client()));
+    }
+}
+
+pub fn invalidate_visitor_data() {
+    if let Some(cache) = VISITOR_DATA_CACHE.get() {
+        match cache.lock() {
+            Ok(mut guard) => *guard = None,
+            Err(poisoned) => *poisoned.into_inner() = None,
+        }
+    }
+    if let Some(profile) = LAST_WORKING_PROFILE.get() {
+        match profile.lock() {
+            Ok(mut guard) => *guard = None,
+            Err(poisoned) => *poisoned.into_inner() = None,
+        }
+    }
+}
+
+fn build_download_client() -> Client {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(20))
+        .tcp_keepalive(Duration::from_secs(15))
+        .build()
+        .expect("Failed to build InnerTube download reqwest client")
+}
+
+pub fn get_download_client() -> Client {
+    let lock = DOWNLOAD_CLIENT.get_or_init(|| RwLock::new(build_download_client()));
+    match lock.read() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
+
+pub fn reset_download_client() {
+    if let Some(lock) = DOWNLOAD_CLIENT.get() {
+        let fresh = build_download_client();
+        match lock.write() {
+            Ok(mut guard) => *guard = fresh,
+            Err(poisoned) => *poisoned.into_inner() = fresh,
+        }
+    } else {
+        let _ = DOWNLOAD_CLIENT.get_or_init(|| RwLock::new(build_download_client()));
+    }
 }
 
 fn is_youtube_host(host: &str) -> bool {
@@ -343,9 +400,20 @@ fn is_direct_format_url(fmt: &Value) -> Option<String> {
     Some(url.to_string())
 }
 
-pub fn pick_best_audio_format(streaming_data: &Value) -> Option<(String, String, String)> {
+fn parse_format_content_length(fmt: &Value) -> Option<u64> {
+    fmt.get("contentLength")
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+        })
+        .filter(|&len| len > 0)
+}
+
+pub fn pick_best_audio_format(
+    streaming_data: &Value,
+) -> Option<(String, String, String, Option<u64>)> {
     if let Some(adaptive) = streaming_data.get("adaptiveFormats").and_then(|v| v.as_array()) {
-        let mut best: Option<(u64, String, String, String)> = None;
+        let mut best: Option<(u64, String, String, String, Option<u64>)> = None;
 
         for fmt in adaptive {
             let Some(url) = is_direct_format_url(fmt) else {
@@ -369,19 +437,20 @@ pub fn pick_best_audio_format(streaming_data: &Value) -> Option<(String, String,
             let mp4_bonus = if base_mime == "audio/mp4" { 64_000 } else { 0 };
             let score = bitrate.saturating_add(mp4_bonus);
 
-            if best.as_ref().map(|(s, _, _, _)| score > *s).unwrap_or(true) {
+            if best.as_ref().map(|(s, _, _, _, _)| score > *s).unwrap_or(true) {
                 let ext = mime_to_ext(&base_mime).to_string();
-                best = Some((score, url, base_mime, ext));
+                let content_length = parse_format_content_length(fmt);
+                best = Some((score, url, base_mime, ext, content_length));
             }
         }
 
-        if let Some((_, url, mime, ext)) = best {
-            return Some((url, mime, ext));
+        if let Some((_, url, mime, ext, content_length)) = best {
+            return Some((url, mime, ext, content_length));
         }
     }
 
     if let Some(formats) = streaming_data.get("formats").and_then(|v| v.as_array()) {
-        let mut best: Option<(u64, String, String, String)> = None;
+        let mut best: Option<(u64, String, String, String, Option<u64>)> = None;
         for fmt in formats {
             let Some(url) = is_direct_format_url(fmt) else {
                 continue;
@@ -394,13 +463,14 @@ pub fn pick_best_audio_format(streaming_data: &Value) -> Option<(String, String,
                 .and_then(|b| b.as_u64())
                 .unwrap_or(0);
 
-            if best.as_ref().map(|(s, _, _, _)| bitrate > *s).unwrap_or(true) {
+            if best.as_ref().map(|(s, _, _, _, _)| bitrate > *s).unwrap_or(true) {
                 let ext = mime_to_ext(&base_mime).to_string();
-                best = Some((bitrate, url, base_mime, ext));
+                let content_length = parse_format_content_length(fmt);
+                best = Some((bitrate, url, base_mime, ext, content_length));
             }
         }
-        if let Some((_, url, mime, ext)) = best {
-            return Some((url, mime, ext));
+        if let Some((_, url, mime, ext, content_length)) = best {
+            return Some((url, mime, ext, content_length));
         }
     }
 
@@ -510,11 +580,15 @@ pub async fn warm_visitor_data() {
 }
 
 async fn get_visitor_data() -> Option<String> {
+    get_visitor_data_with_status().await.0
+}
+
+async fn get_visitor_data_with_status() -> (Option<String>, bool) {
     let cache = VISITOR_DATA_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = cache.lock() {
         if let Some((at, ref vd)) = *guard {
             if at.elapsed() < VISITOR_DATA_TTL && !vd.is_empty() {
-                return Some(vd.clone());
+                return (Some(vd.clone()), true);
             }
         }
     }
@@ -530,32 +604,39 @@ async fn get_visitor_data() -> Option<String> {
         }
     });
 
-    let res = get_api_client()
+    let Ok(res) = get_api_client()
         .post(INNERTUBE_VISITOR_URL)
         .header("User-Agent", VISIONOS_UA)
         .json(&body)
         .timeout(Duration::from_secs(4))
         .send()
         .await
-        .ok()?;
+    else {
+        return (None, false);
+    };
 
     if !res.status().is_success() {
-        return None;
+        return (None, false);
     }
 
-    let root: Value = res.json().await.ok()?;
-    let vd = root
+    let Ok(root) = res.json::<Value>().await else {
+        return (None, false);
+    };
+    let Some(vd) = root
         .get("responseContext")
         .and_then(|rc| rc.get("visitorData"))
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty())?
-        .to_string();
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+    else {
+        return (None, false);
+    };
 
     if let Ok(mut guard) = cache.lock() {
         *guard = Some((Instant::now(), vd.clone()));
     }
-    Some(vd)
+    (Some(vd), false)
 }
 
 async fn request_player_json(
@@ -628,19 +709,20 @@ async fn probe_webview_stream_url(url: &str) -> bool {
     !(content_type.starts_with("text/") || content_type.contains("mpegurl"))
 }
 
-pub async fn resolve_innertube_stream(video_id: &str) -> Result<InnerTubeStream, String> {
-    let vid = video_id.trim();
-    if vid.is_empty() {
-        return Err("empty-video-id".to_string());
-    }
-
-    let visitor_data = get_visitor_data().await;
+async fn try_resolve_profiles(
+    vid: &str,
+    visitor_data: Option<&str>,
+) -> Result<InnerTubeStream, (String, bool)> {
     let mut last_err = "innertube-no-client-succeeded".to_string();
+    let mut saw_request_error = false;
 
     for profile in ordered_player_client_profiles() {
-        let data = match request_player_json(vid, &profile, visitor_data.as_deref()).await {
+        let data = match request_player_json(vid, &profile, visitor_data).await {
             Ok(v) => v,
             Err(e) => {
+                if e.contains(":request-failed:") {
+                    saw_request_error = true;
+                }
                 last_err = e;
                 continue;
             }
@@ -681,7 +763,9 @@ pub async fn resolve_innertube_stream(video_id: &str) -> Result<InnerTubeStream,
             continue;
         };
 
-        let Some((audio_url, mime_type, ext)) = pick_best_audio_format(streaming_data) else {
+        let Some((audio_url, mime_type, ext, content_length)) =
+            pick_best_audio_format(streaming_data)
+        else {
             last_err = format!("{}:no-direct-audio-format", profile.tag);
             continue;
         };
@@ -712,6 +796,7 @@ pub async fn resolve_innertube_stream(video_id: &str) -> Result<InnerTubeStream,
             audio_url,
             mime_type,
             ext,
+            content_length,
             matched_title,
             duration_secs,
             provider: format!("innertube:{}", profile.tag),
@@ -719,7 +804,39 @@ pub async fn resolve_innertube_stream(video_id: &str) -> Result<InnerTubeStream,
         });
     }
 
-    Err(last_err)
+    Err((last_err, saw_request_error))
+}
+
+pub async fn resolve_innertube_stream(video_id: &str) -> Result<InnerTubeStream, String> {
+    let vid = video_id.trim();
+    if vid.is_empty() {
+        return Err("empty-video-id".to_string());
+    }
+
+    let (visitor_data, from_cache) = get_visitor_data_with_status().await;
+    match try_resolve_profiles(vid, visitor_data.as_deref()).await {
+        Ok(stream) => Ok(stream),
+        Err((last_err, saw_request_error)) => {
+            invalidate_visitor_data();
+            if saw_request_error {
+                reset_api_client();
+            }
+
+            if from_cache {
+                let (fresh_visitor_data, _) = get_visitor_data_with_status().await;
+                return try_resolve_profiles(vid, fresh_visitor_data.as_deref())
+                    .await
+                    .map_err(|(retry_err, retry_req_err)| {
+                        if retry_req_err {
+                            reset_api_client();
+                        }
+                        retry_err
+                    });
+            }
+
+            Err(last_err)
+        }
+    }
 }
 
 pub async fn resolve_track_for_download(
@@ -1098,6 +1215,49 @@ mod tests {
         let picked = pick_best_audio_format(&streaming).expect("should fall back to progressive");
         assert_eq!(picked.0, "https://rr1.googlevideo.com/videoplayback?itag=18");
         assert_eq!(picked.2, "m4a");
+        assert_eq!(picked.3, None);
+    }
+
+    #[test]
+    fn pick_best_audio_format_parses_content_length_string_and_number() {
+        let with_string = json!({
+            "adaptiveFormats": [
+                {
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 130000,
+                    "contentLength": "94371840",
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=140"
+                }
+            ]
+        });
+        let picked_str = pick_best_audio_format(&with_string).expect("should parse string contentLength");
+        assert_eq!(picked_str.3, Some(94_371_840));
+
+        let with_number = json!({
+            "formats": [
+                {
+                    "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                    "bitrate": 450000,
+                    "contentLength": 12_345_678u64,
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=18"
+                }
+            ]
+        });
+        let picked_num = pick_best_audio_format(&with_number).expect("should parse numeric contentLength");
+        assert_eq!(picked_num.3, Some(12_345_678));
+
+        let with_zero = json!({
+            "adaptiveFormats": [
+                {
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 130000,
+                    "contentLength": "0",
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=140"
+                }
+            ]
+        });
+        let picked_zero = pick_best_audio_format(&with_zero).expect("should ignore zero contentLength");
+        assert_eq!(picked_zero.3, None);
     }
 
     #[test]
@@ -1230,8 +1390,11 @@ mod tests {
         assert_eq!(tracks[1]["duration"], 250);
     }
 
+    static TEST_STATE_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn ordered_profiles_promotes_last_working_profile_first() {
+        let _guard = TEST_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         remember_working_profile("ios");
         let ordered = ordered_player_client_profiles();
         assert_eq!(ordered[0].tag, "ios");
@@ -1240,6 +1403,50 @@ mod tests {
         remember_working_profile("visionos");
         let reset = ordered_player_client_profiles();
         assert_eq!(reset[0].tag, "visionos");
+    }
+
+    #[test]
+    fn invalidate_visitor_data_clears_cache_and_working_profile() {
+        let _guard = TEST_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let cache = VISITOR_DATA_CACHE.get_or_init(|| Mutex::new(None));
+            *cache.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((Instant::now(), "stale-visitor-token".to_string()));
+        }
+        remember_working_profile("ios");
+        assert_eq!(ordered_player_client_profiles()[0].tag, "ios");
+
+        invalidate_visitor_data();
+
+        let cached_vd = VISITOR_DATA_CACHE
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        assert!(cached_vd.is_none(), "visitor data cache should be cleared");
+        assert_eq!(
+            ordered_player_client_profiles()[0].tag,
+            "visionos",
+            "working profile should reset to default ordering"
+        );
+    }
+
+    #[test]
+    fn reset_api_client_swaps_client_cleanly() {
+        let _guard = TEST_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _before = get_api_client();
+        reset_api_client();
+        let _after = get_api_client();
+        assert!(API_CLIENT.get().is_some());
+    }
+
+    #[test]
+    fn reset_download_client_swaps_client_cleanly() {
+        let _guard = TEST_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _before = get_download_client();
+        reset_download_client();
+        let _after = get_download_client();
+        assert!(DOWNLOAD_CLIENT.get().is_some());
     }
 
     #[test]

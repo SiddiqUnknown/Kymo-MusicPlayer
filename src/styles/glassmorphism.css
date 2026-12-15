@@ -1405,6 +1405,11 @@ a {
   border-color: rgba(29, 185, 84, 0.45);
 }
 
+.song-row.is-downloading {
+  background: rgba(29, 185, 84, 0.08);
+  border-color: rgba(29, 185, 84, 0.28);
+}
+
 .song-row.is-unplayable {
   cursor: default;
   opacity: 0.55;
@@ -1513,6 +1518,51 @@ a {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.song-download-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.song-download-bar {
+  flex: 1 1 auto;
+  min-width: 48px;
+  max-width: 160px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.song-download-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-color);
+  transition: width 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.song-download-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.2;
+  font-weight: 500;
+  color: #6ee79c;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.song-download-progress.is-queued .song-download-label {
+  color: var(--text-muted);
 }
 
 .song-duration {
@@ -3135,6 +3185,15 @@ a {
 
 .song-menu-item:hover {
   background: rgba(255, 255, 255, 0.12);
+}
+
+.song-menu-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.song-menu-item:disabled:hover {
+  background: transparent;
 }
 
 .song-menu-cover {
@@ -5214,13 +5273,6 @@ a {
   background: rgba(255, 255, 255, 0.16);
   border-color: rgba(255, 255, 255, 0.28);
   color: #ffffff;
-}
-
-.playlist-actions-progress {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
 }
 
 .playlist-more-menu {

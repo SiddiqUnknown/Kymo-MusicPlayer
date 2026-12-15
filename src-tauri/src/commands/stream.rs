@@ -1,5 +1,6 @@
 use crate::services::innertube::{
-    extract_youtube_id as extract_innertube_video_id, resolve_innertube_stream, search_innertube,
+    extract_youtube_id as extract_innertube_video_id, invalidate_visitor_data, reset_api_client,
+    resolve_innertube_stream, search_innertube,
 };
 use crate::services::invidious::{search_invidious, INVIDIOUS_INSTANCES};
 use crate::services::ytdlp::{resolve_ytdlp, run_ytdlp_cancellable};
@@ -12,7 +13,7 @@ use std::collections::HashMap;
 #[cfg(not(target_os = "android"))]
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{watch, Semaphore};
 
@@ -57,8 +58,8 @@ static STREAM_CACHE: OnceLock<Mutex<HashMap<String, (Instant, StreamData)>>> = O
 static VIDEO_ID_CACHE: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
 static YTDLP_SEMAPHORE: Semaphore = Semaphore::const_new(1);
 static INNERTUBE_SEMAPHORE: Semaphore = Semaphore::const_new(3);
-static PROBE_CLIENT: OnceLock<Client> = OnceLock::new();
-static INVIDIOUS_CLIENT: OnceLock<Client> = OnceLock::new();
+static PROBE_CLIENT: OnceLock<RwLock<Client>> = OnceLock::new();
+static INVIDIOUS_CLIENT: OnceLock<RwLock<Client>> = OnceLock::new();
 static ACTIVE_GEN: AtomicU64 = AtomicU64::new(0);
 static CANCEL_CH: OnceLock<(watch::Sender<u64>, watch::Receiver<u64>)> = OnceLock::new();
 static FOREGROUND_INFLIGHT: AtomicUsize = AtomicUsize::new(0);
@@ -80,28 +81,63 @@ impl Drop for ForegroundGuard {
     }
 }
 
-fn get_probe_client() -> &'static Client {
-    PROBE_CLIENT.get_or_init(|| {
-        let builder = Client::builder()
-            .redirect(Policy::limited(5))
-            .timeout(Duration::from_secs(6))
-            .user_agent(CHROME_USER_AGENT);
-        #[cfg(not(target_os = "android"))]
-        let builder = builder.local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-        builder
-            .build()
-            .expect("Failed to build probe reqwest client")
-    })
+fn build_probe_client() -> Client {
+    let builder = Client::builder()
+        .redirect(Policy::limited(5))
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(6))
+        .pool_idle_timeout(Duration::from_secs(15))
+        .tcp_keepalive(Duration::from_secs(15))
+        .user_agent(CHROME_USER_AGENT);
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    builder
+        .build()
+        .expect("Failed to build probe reqwest client")
 }
 
-fn get_invidious_client() -> &'static Client {
-    INVIDIOUS_CLIENT.get_or_init(|| {
-        Client::builder()
-            .timeout(Duration::from_secs(4))
-            .user_agent(CHROME_USER_AGENT)
-            .build()
-            .expect("Failed to build invidious reqwest client")
-    })
+fn build_invidious_client() -> Client {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(4))
+        .pool_idle_timeout(Duration::from_secs(15))
+        .tcp_keepalive(Duration::from_secs(15))
+        .user_agent(CHROME_USER_AGENT)
+        .build()
+        .expect("Failed to build invidious reqwest client")
+}
+
+fn get_probe_client() -> Client {
+    let lock = PROBE_CLIENT.get_or_init(|| RwLock::new(build_probe_client()));
+    match lock.read() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
+
+fn get_invidious_client() -> Client {
+    let lock = INVIDIOUS_CLIENT.get_or_init(|| RwLock::new(build_invidious_client()));
+    match lock.read() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
+
+fn reset_http_clients() {
+    if let Some(lock) = PROBE_CLIENT.get() {
+        let fresh = build_probe_client();
+        match lock.write() {
+            Ok(mut guard) => *guard = fresh,
+            Err(poisoned) => *poisoned.into_inner() = fresh,
+        }
+    }
+    if let Some(lock) = INVIDIOUS_CLIENT.get() {
+        let fresh = build_invidious_client();
+        match lock.write() {
+            Ok(mut guard) => *guard = fresh,
+            Err(poisoned) => *poisoned.into_inner() = fresh,
+        }
+    }
 }
 
 fn get_cached_stream(cache_key: &str) -> Option<StreamData> {
@@ -183,6 +219,16 @@ fn put_cached_video_id(title: &str, artist: &str, video_id: &str) {
             }
         }
         cache.insert(key, (Instant::now(), trimmed_vid.to_string()));
+    }
+}
+
+fn remove_cached_video_id(title: &str, artist: &str) {
+    let Some(key) = video_id_cache_key(title, artist) else {
+        return;
+    };
+    let cache_mutex = VIDEO_ID_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut cache) = cache_mutex.lock() {
+        cache.remove(&key);
     }
 }
 
@@ -531,13 +577,13 @@ async fn fallback_innertube(
         return None;
     }
 
-    let video_id = if let Some(vid) = source_url
+    let (video_id, used_cached_vid) = if let Some(vid) = source_url
         .and_then(extract_innertube_video_id)
         .or_else(|| source_url.and_then(extract_youtube_id))
     {
-        vid
+        (vid, false)
     } else if let Some(cached_vid) = get_cached_video_id(title, artist) {
-        cached_vid
+        (cached_vid, true)
     } else {
         let sanitized = sanitize_title_for_search(title);
         let query = format!("{} {} Official Audio", sanitized, artist)
@@ -563,23 +609,38 @@ async fn fallback_innertube(
 
         let found_vid = extract_innertube_video_id(&chosen.source_page_url)
             .or_else(|| chosen.id.strip_prefix("yt:").map(ToString::to_string))?;
-        put_cached_video_id(title, artist, &found_vid);
-        found_vid
+        (found_vid, false)
     };
 
-    // resolve_innertube_stream already performs a single unbounded Range: bytes=0-
-    // probe with MOBILE_WEBVIEW_UA for each candidate profile and is cancelled cleanly
-    // when cancel_rx advances, avoiding a duplicate googlevideo.com round-trip.
+    // resolve_innertube_stream already performs a single unbounded
+    // Range: bytes=0- probe with MOBILE_WEBVIEW_UA for each candidate profile and
+    // is cancelled cleanly when cancel_rx advances, avoiding a duplicate
+    // googlevideo.com round-trip.
     let stream = match tokio::select! {
-        res = tokio::time::timeout(Duration::from_secs(18), resolve_innertube_stream(&video_id)) => res,
+        res = tokio::time::timeout(
+            Duration::from_secs(20),
+            resolve_innertube_stream(&video_id),
+        ) => res,
         _ = cancel_rx.wait_for(|g| *g != my_gen) => return None,
     } {
         Ok(Ok(s)) => s,
-        _ => return None,
+        _ => {
+            if used_cached_vid {
+                remove_cached_video_id(title, artist);
+            }
+            return None;
+        }
     };
 
     if is_preview_clip(stream.duration_secs, metadata_duration) {
+        if used_cached_vid {
+            remove_cached_video_id(title, artist);
+        }
         return None;
+    }
+
+    if source_url.is_none() {
+        put_cached_video_id(title, artist, &video_id);
     }
 
     Some(StreamData {
@@ -604,10 +665,10 @@ async fn fallback_invidious(
         return None;
     }
 
-    let video_id = if let Some(u) = source_url {
-        extract_youtube_id(u)
+    let (video_id, used_cached_vid) = if let Some(u) = source_url {
+        (extract_youtube_id(u)?, false)
     } else if let Some(cached_vid) = get_cached_video_id(title, artist) {
-        Some(cached_vid)
+        (cached_vid, true)
     } else {
         let query = format!("{} {}", title, artist).trim().to_string();
         if query.is_empty() {
@@ -622,12 +683,9 @@ async fn fallback_invidious(
                 .first()
                 .and_then(|item| extract_youtube_id(&item.source_page_url)),
             _ => None,
-        };
-        if let Some(ref vid) = found {
-            put_cached_video_id(title, artist, vid);
-        }
-        found
-    }?;
+        }?;
+        (found, false)
+    };
 
     let inv_client = get_invidious_client();
     let probe_client = get_probe_client();
@@ -635,8 +693,9 @@ async fn fallback_invidious(
     let mut set = tokio::task::JoinSet::new();
     for &base in INVIDIOUS_INSTANCES {
         let vid = video_id.clone();
+        let client = inv_client.clone();
         set.spawn(async move {
-            probe_invidious_video(inv_client, base, &vid, metadata_duration).await
+            probe_invidious_video(&client, base, &vid, metadata_duration).await
         });
     }
 
@@ -652,13 +711,24 @@ async fn fallback_invidious(
         };
         match next {
             Ok(Some(Ok(Some(candidate)))) => {
-                if let Ok(true) = wait_for_stream_ready(probe_client, &candidate.audio_url, cancel_rx, my_gen).await {
-                    return Some(candidate);
+                match wait_for_stream_ready(&probe_client, &candidate.audio_url, cancel_rx, my_gen).await {
+                    Ok(true) => {
+                        if source_url.is_none() {
+                            put_cached_video_id(title, artist, &video_id);
+                        }
+                        return Some(candidate);
+                    }
+                    Err("aborted") => return None,
+                    _ => {}
                 }
             }
             Ok(Some(_)) => continue,
             _ => break,
         }
+    }
+
+    if used_cached_vid && *cancel_rx.borrow() == my_gen {
+        remove_cached_video_id(title, artist);
     }
     None
 }
@@ -703,6 +773,10 @@ pub async fn stream_resolve_full_audio(track: Value) -> Result<StreamResponse, S
 
     if force {
         remove_cached_stream(&cache_key);
+        remove_cached_video_id(title, artist);
+        invalidate_visitor_data();
+        reset_api_client();
+        reset_http_clients();
     } else if let Some(cached) = get_cached_stream(&cache_key) {
         return Ok(StreamResponse {
             success: true,
@@ -818,16 +892,18 @@ pub async fn stream_resolve_full_audio(track: Value) -> Result<StreamResponse, S
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(ToString::to_string);
-                    if let Some(ref url) = discovered_page_url {
-                        if let Some(vid) = extract_innertube_video_id(url).or_else(|| extract_youtube_id(url)) {
-                            put_cached_video_id(title, artist, &vid);
-                        }
-                    }
 
                     if let Some(audio_url) = pick_playable_audio_url(&entry) {
-                        match wait_for_stream_ready(probe_client, &audio_url, &mut cancel_rx, my_gen).await {
+                        match wait_for_stream_ready(&probe_client, &audio_url, &mut cancel_rx, my_gen).await {
                             Ok(true) => {
                                 let data = build_stream_data(&entry, audio_url, "yt-dlp", metadata_duration);
+                                if source_url.is_none() {
+                                    if let Some(ref url) = data.source_page_url {
+                                        if let Some(vid) = extract_innertube_video_id(url).or_else(|| extract_youtube_id(url)) {
+                                            put_cached_video_id(title, artist, &vid);
+                                        }
+                                    }
+                                }
                                 put_cached_stream(cache_key, data.clone());
                                 return Ok(StreamResponse {
                                     success: true,
@@ -883,9 +959,16 @@ pub async fn stream_resolve_full_audio(track: Value) -> Result<StreamResponse, S
                         continue;
                     }
                     if let Some(audio_url) = pick_playable_audio_url(&entry) {
-                        match wait_for_stream_ready(probe_client, &audio_url, &mut cancel_rx, my_gen).await {
+                        match wait_for_stream_ready(&probe_client, &audio_url, &mut cancel_rx, my_gen).await {
                             Ok(true) => {
                                 let data = build_stream_data(&entry, audio_url, "yt-dlp:android", metadata_duration);
+                                if source_url.is_none() {
+                                    if let Some(ref url) = data.source_page_url {
+                                        if let Some(vid) = extract_innertube_video_id(url).or_else(|| extract_youtube_id(url)) {
+                                            put_cached_video_id(title, artist, &vid);
+                                        }
+                                    }
+                                }
                                 put_cached_stream(cache_key, data.clone());
                                 return Ok(StreamResponse {
                                     success: true,
@@ -1136,6 +1219,29 @@ mod tests {
             Some("4NRXx6U8ABQ".to_string())
         );
         assert_eq!(get_cached_video_id("", "The Weeknd"), None);
+    }
+
+    #[test]
+    fn remove_cached_video_id_evicts_case_insensitively() {
+        put_cached_video_id("Evict Me", "Test Artist", "dQw4w9WgXcQ");
+        assert_eq!(
+            get_cached_video_id("evict me", "test artist"),
+            Some("dQw4w9WgXcQ".to_string())
+        );
+        remove_cached_video_id("  EVICT ME ", "Test Artist");
+        assert_eq!(get_cached_video_id("Evict Me", "Test Artist"), None);
+        // Removing missing or empty keys should be a safe no-op.
+        remove_cached_video_id("", "Test Artist");
+        remove_cached_video_id("Never Cached", "Unknown");
+    }
+
+    #[test]
+    fn reset_http_clients_swaps_clients_cleanly() {
+        let _probe_before = get_probe_client();
+        let _inv_before = get_invidious_client();
+        reset_http_clients();
+        let _probe_after = get_probe_client();
+        let _inv_after = get_invidious_client();
     }
 
     #[test]
