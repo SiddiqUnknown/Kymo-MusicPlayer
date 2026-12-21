@@ -1842,20 +1842,24 @@
 
 /* In-app APK update prompt (Android only; the banner never renders elsewhere). */
 .update-banner {
-  position: fixed;
-  top: calc(var(--safe-top, 0px) + 12px);
-  left: 12px;
-  right: 12px;
-  z-index: 1600;
+  position: relative;
+  flex: none;
+  z-index: 2;
+  margin: calc(env(safe-area-inset-top, 0px) + 10px) 12px 0;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px 10px 16px;
+  gap: 8px;
+  padding: 8px 4px 8px 14px;
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(27, 29, 36, 0.94);
 }
-.update-banner-text { flex: 1; font-weight: 600; }
-.update-banner-action { min-height: 44px; padding: 0 18px; }
+.update-banner + .app-layout { padding-top: 0; }
+.update-banner > svg { flex: none; color: #5ee48f; }
+.update-banner-text { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
+.update-banner-text small { display: block; margin-top: 2px; font-size: 12px; color: #c0c4ce; font-weight: 400; }
+.update-banner-action { min-height: 44px; padding: 0 14px; color: #071f10; background: #5ee48f; }
+.update-banner-action:hover { background: #79efa4; }
 .update-banner-close {
   min-width: 44px;
   min-height: 44px;
@@ -1867,3 +1871,7 @@
   cursor: pointer;
 }
 .update-banner-close:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (max-width: 360px) {
+  .update-banner > svg { display: none; }
+  .update-banner { gap: 4px; margin-inline: 8px; }
+}

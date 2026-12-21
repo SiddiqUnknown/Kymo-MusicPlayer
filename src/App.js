@@ -2075,6 +2075,8 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
         </div>
       </div>
 
+      <UpdateBanner />
+
       {/* Main Layout */}
       <div className="app-layout">
         <Sidebar
@@ -2662,7 +2664,6 @@ const runSearch = useCallback(async (queryArg, { recordHistory = false, force = 
 
       <TrackErrorToast />
       <ToastHost />
-      {!introBlocking && <UpdateBanner />}
       <PlayerBar
         showLyrics={showLyrics}
         onToggleLyrics={handleToggleLyrics}
