@@ -37,6 +37,7 @@ import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.util.Log
 import android.webkit.WebView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -65,10 +66,25 @@ class MediaPlaybackService : Service() {
     private var currentCoverUrl = ""
     private var currentPositionMs = 0L
     private var currentDurationMs = 0L
+    private var buffering = false
 
     private var cachedCoverUrl: String? = null
     private var pendingCoverUrl: String? = null
     private var currentAlbumArt: Bitmap? = null
+
+    // A healthy WebView sends position updates every 10s. If its timers get
+    // throttled in the background, ask the player to inspect the media clock.
+    private val playbackCheck = object : Runnable {
+        override fun run() {
+            if (isDestroyed || !isPlaying) return
+            if (webViewRef?.get() == null) {
+                stopPlaybackService()
+                return
+            }
+            dispatchActionToWebView("check")
+            mainHandler.postDelayed(this, PLAYBACK_CHECK_MS)
+        }
+    }
 
     private val detachForegroundRunnable = Runnable {
         if (!isPlaying && !isDestroyed) {
@@ -199,6 +215,7 @@ class MediaPlaybackService : Service() {
         isPlaying = false
         isRunning = false
         isInForeground = false
+        mainHandler.removeCallbacks(playbackCheck)
         mainHandler.removeCallbacks(detachForegroundRunnable)
         releaseWakeLock()
         releaseWifiLock()
@@ -217,6 +234,7 @@ class MediaPlaybackService : Service() {
         currentAlbum = intent.getStringExtra(EXTRA_ALBUM)?.trim().orEmpty()
         val coverUrl = intent.getStringExtra(EXTRA_COVER_URL)?.trim().orEmpty()
         val playing = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
+        buffering = playing && intent.getBooleanExtra(EXTRA_BUFFERING, false)
         currentPositionMs = maxOf(0L, intent.getLongExtra(EXTRA_POSITION_MS, 0L))
         currentDurationMs = maxOf(0L, intent.getLongExtra(EXTRA_DURATION_MS, 0L))
 
@@ -238,7 +256,9 @@ class MediaPlaybackService : Service() {
         updateMediaSession(playing)
         val notification = buildNotification(playing)
 
+        mainHandler.removeCallbacks(playbackCheck)
         if (playing) {
+            mainHandler.postDelayed(playbackCheck, PLAYBACK_CHECK_MS)
             mainHandler.removeCallbacks(detachForegroundRunnable)
             acquireWakeLock()
             acquireWifiLock()
@@ -265,9 +285,13 @@ class MediaPlaybackService : Service() {
         val playbackState = PlaybackStateCompat.Builder()
             .setActions(actions)
             .setState(
-                if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                when {
+                    !playing -> PlaybackStateCompat.STATE_PAUSED
+                    buffering -> PlaybackStateCompat.STATE_BUFFERING
+                    else -> PlaybackStateCompat.STATE_PLAYING
+                },
                 currentPositionMs,
-                if (playing) 1.0f else 0.0f
+                if (playing && !buffering) 1.0f else 0.0f
             )
             .build()
         mediaSession.setPlaybackState(playbackState)
@@ -366,8 +390,9 @@ class MediaPlaybackService : Service() {
                 startForeground(NOTIF_ID, notification)
             }
             isInForeground = true
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // API 31+ can throw ForegroundServiceStartNotAllowedException from background.
+            Log.w("KymoPlayback", "Foreground promotion failed", error)
             notifySafe(notification)
         }
     }
@@ -383,6 +408,7 @@ class MediaPlaybackService : Service() {
     private fun stopPlaybackService() {
         isPlaying = false
         isRunning = false
+        mainHandler.removeCallbacks(playbackCheck)
         mainHandler.removeCallbacks(detachForegroundRunnable)
         releaseWakeLock()
         releaseWifiLock()
@@ -589,6 +615,7 @@ class MediaPlaybackService : Service() {
         const val EXTRA_ALBUM = "album"
         const val EXTRA_COVER_URL = "coverUrl"
         const val EXTRA_IS_PLAYING = "isPlaying"
+        const val EXTRA_BUFFERING = "buffering"
         const val EXTRA_POSITION_MS = "positionMs"
         const val EXTRA_DURATION_MS = "durationMs"
 
@@ -597,8 +624,10 @@ class MediaPlaybackService : Service() {
         private const val MAX_ARTWORK_BYTES = 5 * 1024 * 1024
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
         private const val PAUSE_DETACH_DELAY_MS = 15_000L
+        private const val PLAYBACK_CHECK_MS = 15_000L
 
         private val ALLOWED_ACTIONS = setOf(
+            "check",
             "play",
             "pause",
             "toggle",
@@ -630,7 +659,8 @@ class MediaPlaybackService : Service() {
             mainHandler.post {
                 val webView = webViewRef?.get() ?: return@post
                 try {
-                    if (action in RESUME_ACTIONS) {
+                    if (action == "check" && !isPlaying) return@post
+                    if (action in RESUME_ACTIONS || action == "check") {
                         webView.onResume()
                         webView.resumeTimers()
                     }
@@ -648,11 +678,21 @@ export const SIDDTIFY_MEDIA_BRIDGE_KT = `package com.siddtify.app
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
+import android.util.Log
 import android.webkit.JavascriptInterface
 import androidx.core.content.ContextCompat
 
 class SiddtifyMediaBridge(private val context: Context) {
+
+    // WebView owns audio focus. Don't request it a second time or restart
+    // paused media over a call or another active player.
+    @JavascriptInterface
+    fun canRecoverPlayback(paused: Boolean): Boolean {
+        val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return manager.mode == AudioManager.MODE_NORMAL && (!paused || !manager.isMusicActive)
+    }
 
     @JavascriptInterface
     fun updateState(
@@ -662,7 +702,8 @@ class SiddtifyMediaBridge(private val context: Context) {
         coverUrl: String?,
         isPlaying: Boolean,
         positionMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        buffering: Boolean
     ) {
         val safeTitle = (title ?: "").trim().ifEmpty { "Unknown track" }
         val safeArtist = (artist ?: "").trim().ifEmpty { "Unknown artist" }
@@ -679,6 +720,7 @@ class SiddtifyMediaBridge(private val context: Context) {
             putExtra(MediaPlaybackService.EXTRA_ALBUM, safeAlbum)
             putExtra(MediaPlaybackService.EXTRA_COVER_URL, safeCover)
             putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying)
+            putExtra(MediaPlaybackService.EXTRA_BUFFERING, buffering)
             putExtra(MediaPlaybackService.EXTRA_POSITION_MS, maxOf(0L, positionMs))
             putExtra(MediaPlaybackService.EXTRA_DURATION_MS, maxOf(0L, durationMs))
         }
@@ -693,8 +735,8 @@ class SiddtifyMediaBridge(private val context: Context) {
             } else if (isPlaying) {
                 ContextCompat.startForegroundService(appContext, intent)
             }
-        } catch (_: Exception) {
-            // Avoid crashing WebView if OS restricts background service start.
+        } catch (error: Exception) {
+            Log.w("KymoPlayback", "Media service update failed", error)
         }
     }
 

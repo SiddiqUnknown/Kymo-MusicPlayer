@@ -159,6 +159,14 @@ const handleUpdate = sliceBetween(
   'private fun updateMediaSession'
 );
 assert.match(handleUpdate, /currentCoverUrl = coverUrl/, 'handleUpdate records the cover URL');
+assert.match(handleUpdate, /getBooleanExtra\(EXTRA_BUFFERING, false\)/);
+assert.match(handleUpdate, /if \(playing\) \{\s*mainHandler.postDelayed\(playbackCheck, PLAYBACK_CHECK_MS\)/);
+assert.match(MEDIA_PLAYBACK_SERVICE_KT, /dispatchActionToWebView\("check"\)/);
+assert.match(MEDIA_PLAYBACK_SERVICE_KT, /buffering -> PlaybackStateCompat.STATE_BUFFERING/);
+assert.match(MEDIA_PLAYBACK_SERVICE_KT, /if \(playing && !buffering\) 1\.0f else 0\.0f/);
+for (const [start, end] of [foregroundOff[0], foregroundOff[2], ['private fun handleUpdate', 'private fun updateMediaSession']]) {
+  assert.match(sliceBetween(MEDIA_PLAYBACK_SERVICE_KT, start, end), /removeCallbacks\(playbackCheck\)/);
+}
 assert.doesNotMatch(
   handleUpdate,
   /if \(coverUrl != currentCoverUrl\)/,
@@ -174,6 +182,8 @@ assert.match(
 // The bridge only promotes to a foreground service when none is running, and
 // otherwise uses a plain startService() so syncs cannot retrigger the crash.
 const updateState = sliceBetween(SIDDTIFY_MEDIA_BRIDGE_KT, 'fun updateState', 'fun stop(');
+assert.match(updateState, /putExtra\(MediaPlaybackService.EXTRA_BUFFERING, buffering\)/);
+assert.match(SIDDTIFY_MEDIA_BRIDGE_KT, /manager.mode == AudioManager.MODE_NORMAL/);
 const runningIndex = updateState.indexOf('MediaPlaybackService.isRunning');
 const promoteIndex = updateState.indexOf('ContextCompat.startForegroundService');
 assert.ok(runningIndex !== -1, 'updateState checks MediaPlaybackService.isRunning');

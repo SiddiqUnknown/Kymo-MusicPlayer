@@ -9,6 +9,7 @@ import { formatTime } from '../services/formatTime';
 export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggleLiked, onOpenExternal, onToggleQueue }) {
   const [currentTrack, setCurrentTrack] = useState(() => audioPlayer.currentTrack);
   const [isPlaying, setIsPlaying] = useState(audioPlayer.isPlaying);
+  const [buffering, setBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(() => audioPlayer.getCurrentTime());
   const [duration, setDuration] = useState(() => audioPlayer.getEffectiveDuration());
   const [volume, setVolume] = useState(audioPlayer.volume);
@@ -53,9 +54,15 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
           setDuration(audioPlayer.getEffectiveDuration());
           break;
         case 'play':
+          setBuffering(false);
           setIsPlaying(true);
           break;
+        case 'buffering':
+          setIsPlaying(false);
+          setBuffering(true);
+          break;
         case 'pause':
+          setBuffering(false);
           setIsPlaying(false);
           setStreamState((prev) => (prev.resolving ? { ...prev, resolving: false } : prev));
           break;
@@ -68,6 +75,7 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
           setStreamState({ resolving: false, provider: null, reason: null });
           break;
         case 'trackchange':
+          setBuffering(false);
           setCurrentTrack(payload);
           setIsPlaying(audioPlayer.isPlaying);
           setCurrentTime(audioPlayer.getCurrentTime());
@@ -88,6 +96,7 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
           setRepeat(payload);
           break;
         case 'resolving':
+          setBuffering(false);
           setCurrentTrack((previous) => payload?.track || previous);
           setCurrentTime(audioPlayer.getCurrentTime());
           setDuration(Number(payload?.track?.duration) || audioPlayer.getEffectiveDuration() || 0);
@@ -110,6 +119,7 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
     return unsubscribe;
   }, []);
 
+  const showPause = isPlaying || buffering || streamState.resolving;
   const handlePlayToggle = useCallback(() => audioPlayer.togglePlay(), []);
   const handleNext = useCallback(() => audioPlayer.next(), []);
   const handlePrev = useCallback(() => audioPlayer.previous(), []);
@@ -337,9 +347,9 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
               e.stopPropagation();
               handlePlayToggle();
             }}
-            aria-label={isPlaying ? 'Pause' : 'Play'}
+            aria-label={showPause ? 'Pause' : 'Play'}
           >
-            {isPlaying ? <Pause size={18} color="#000" /> : <Play size={18} color="#000" style={{ marginLeft: '2px' }} />}
+            {showPause ? <Pause size={18} color="#000" /> : <Play size={18} color="#000" style={{ marginLeft: '2px' }} />}
           </button>
         </div>
       </div>
@@ -353,8 +363,8 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
           <button className="btn-icon" onClick={handlePrev} aria-label="Previous track" title="Previous">
             <SkipBack size={20} />
           </button>
-          <button className="btn-play" onClick={handlePlayToggle} aria-label={isPlaying ? 'Pause' : 'Play'} title="Play / Pause (Space)">
-            {isPlaying ? <Pause size={20} color="#000" /> : <Play size={20} color="#000" style={{ marginLeft: '2px' }} />}
+          <button className="btn-play" onClick={handlePlayToggle} aria-label={showPause ? 'Pause' : 'Play'} title={showPause ? 'Pause' : 'Play'}>
+            {showPause ? <Pause size={20} color="#000" /> : <Play size={20} color="#000" style={{ marginLeft: '2px' }} />}
           </button>
           <button className="btn-icon" onClick={handleNext} aria-label="Next track" title="Next">
             <SkipForward size={20} />
@@ -380,14 +390,15 @@ export default function PlayerBar({ showLyrics, onToggleLyrics, isLiked, onToggl
         </div>
 
         <div className="player-bar-stream" role="status">
+          {buffering && <span>Buffering&hellip;</span>}
           {streamState.resolving && <span>Loading full audio&hellip;</span>}
-          {!streamState.resolving && streamState.provider && (
+          {!buffering && !streamState.resolving && streamState.provider && (
             <span style={{ color: '#1db954' }}>Full audio &middot; {streamState.provider}</span>
           )}
-          {!streamState.resolving && !streamState.provider && currentTrack?.previewOnly && (
+          {!buffering && !streamState.resolving && !streamState.provider && currentTrack?.previewOnly && (
             <span style={{ color: '#eab308' }}>Preview only (30s) &mdash; no full-length source found</span>
           )}
-          {!streamState.resolving && !streamState.provider && !currentTrack?.previewOnly && currentTrack?.fullLength && (
+          {!buffering && !streamState.resolving && !streamState.provider && !currentTrack?.previewOnly && currentTrack?.fullLength && (
             <span>Full audio &middot; direct source</span>
           )}
         </div>

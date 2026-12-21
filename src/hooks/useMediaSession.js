@@ -38,11 +38,8 @@ const syncAndroidMediaState = (track) => {
     if (typeof bridge.updateState !== 'function') return;
     const positionMs = toSafeMs(audioPlayer.getCurrentTime());
     const durationMs = toSafeMs(audioPlayer.getEffectiveDuration());
-    // Keep Android foreground service active while resolving/transitioning to
-    // the next track so OS background limits do not kill playback mid-gap.
-    const activePlayback = Boolean(
-      audioPlayer.isPlaying || audioPlayer.wantsPlay || audioPlayer.isResolving
-    );
+    // The service stays foreground during a gap, with its position clock stopped.
+    const activePlayback = audioPlayer.isPlaying || audioPlayer.wantsPlay;
     bridge.updateState(
       String(track.title || 'Unknown track'),
       String(track.artist || 'Unknown artist'),
@@ -50,7 +47,8 @@ const syncAndroidMediaState = (track) => {
       String(track.cover || ''),
       activePlayback,
       positionMs,
-      durationMs
+      durationMs,
+      activePlayback && !audioPlayer.isPlaying
     );
   } catch (error) {
     console.warn('[AndroidMedia] Could not sync playback state:', error);
@@ -135,6 +133,9 @@ export function useMediaSession(currentTrack) {
 
     const handleAndroidMediaAction = (action, argMs) => {
       switch (action) {
+        case 'check':
+          audioPlayer.checkPlayback();
+          break;
         case 'play':
           audioPlayer.play();
           break;
@@ -142,7 +143,9 @@ export function useMediaSession(currentTrack) {
           audioPlayer.pause();
           break;
         case 'toggle':
-          audioPlayer.togglePlay();
+          // The native notification shows Pause throughout buffering.
+          if (audioPlayer.wantsPlay) audioPlayer.pause();
+          else audioPlayer.play();
           break;
         case 'next':
           audioPlayer.next();
@@ -181,7 +184,7 @@ export function useMediaSession(currentTrack) {
     const unsubscribe = audioPlayer.subscribe((event) => {
       if (
         supportsMediaSession
-        && (event === 'play' || event === 'pause' || event === 'resolving' || event === 'trackchange')
+        && (event === 'play' || event === 'pause' || event === 'resolving' || event === 'trackchange' || event === 'buffering')
       ) {
         const active = Boolean(audioPlayer.isPlaying || audioPlayer.wantsPlay || audioPlayer.isResolving);
         navigator.mediaSession.playbackState = active ? 'playing' : 'paused';
@@ -189,6 +192,7 @@ export function useMediaSession(currentTrack) {
 
       if (
         event === 'play'
+        || event === 'buffering'
         || event === 'pause'
         || event === 'resolving'
         || event === 'trackchange'

@@ -7,6 +7,8 @@ const RESOLVED_STREAM_CACHE_LIMIT = 24;
 // Let the current track settle before spending a resolver round trip on the
 // next one, so skipping does not stack several lookups behind each other.
 const PREFETCH_DELAY_MS = 250;
+const PLAYBACK_STALL_MS = 12000;
+const STABLE_PLAYBACK_SECONDS = 3;
 // A stream gets two attempts: whatever URL we already had, then one fresh
 // resolution. After that the track is given up on rather than retried forever.
 const MAX_LOAD_ATTEMPTS = 2;
@@ -183,6 +185,7 @@ export class AudioPlayerService {
     this.prefetchTimer = null;
     this.prefetchPendingGen = null;
     this.playRetryTimer = null;
+    this.playbackWatch = null;
     this.loadedTrackKey = null;
     this.loadFailures = new Map();
     this.consecutiveFailures = 0;
@@ -220,6 +223,7 @@ export class AudioPlayerService {
     }
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') this.checkPlayback();
         if (document.visibilityState === 'hidden' && (this.currentTrack || this.queue.length > 0 || this.upNext.length > 0)) {
           this.persistPlaybackState({ immediate: true });
         }
@@ -330,25 +334,46 @@ export class AudioPlayerService {
   attachAudioListeners(audio) {
     audio.addEventListener('timeupdate', () => {
       if (this.audio !== audio) return;
+      this.observeProgress();
       this.notify('timeupdate');
       this.persistPlaybackState({ immediate: false });
     });
     audio.addEventListener('ended', () => {
-      if (this.audio !== audio) return;
+      if (this.audio !== audio || this.isResolving || !this.wantsPlay || audio.ended === false) return;
       this.handleEnded();
     });
     audio.addEventListener('play', () => {
-      if (this.audio !== audio) return;
+      if (this.audio !== audio || this.playbackWatch || !this.wantsPlay) return;
       this.isPlaying = true;
       this.notify('play');
     });
     audio.addEventListener('playing', () => {
       if (this.audio !== audio) return;
+      if (this.playbackWatch) {
+        if (!audio.paused) this.setBuffering(false);
+        return;
+      }
       if (this.currentTrack) this.clearFailures(this.currentTrack);
       this.consecutiveFailures = 0;
     });
+    for (const event of ['waiting', 'stalled']) {
+      audio.addEventListener(event, () => {
+        if (this.audio !== audio || !this.playbackWatch) return;
+        // A stalled download can still have plenty of buffered audio.
+        if (event === 'waiting' || audio.readyState < 3) this.setBuffering(true);
+      });
+    }
     audio.addEventListener('pause', () => {
       if (this.audio !== audio) return;
+      if (this.playbackWatch) {
+        // An unexpected WebView pause leaves automatic recovery armed. The
+        // in-app Play control can also resume it immediately with one tap.
+        if (audio.paused && !audio.ended) {
+          this.isPlaying = false;
+          this.notify('pause');
+        }
+        return;
+      }
       this.isPlaying = false;
       this.notify('pause');
       this.persistPlaybackState({ immediate: true });
@@ -373,6 +398,7 @@ export class AudioPlayerService {
         if (matchesTrack && Number.isFinite(seconds) && seconds > 0) {
           const clamped = seconds > 1 ? Math.max(0, Math.min(target, seconds - 1)) : 0;
           audio.currentTime = clamped;
+          this.resetProgress(clamped);
         }
       }
       this.notify('loadedmetadata');
@@ -635,7 +661,7 @@ export class AudioPlayerService {
    * then triggers it; calling giveUpOn here as well would skip twice.
    * Resolves to the playable track, or to null once the track is given up on.
    */
-  retryTrack(track, { fromError = false } = {}) {
+  retryTrack(track, { fromError = false, reload = false } = {}) {
     if (!this.canRetry(track)) {
       this.giveUpOn(track, fromError ? 'playback-failed' : 'no-full-length-source');
       return Promise.resolve(null);
@@ -644,7 +670,7 @@ export class AudioPlayerService {
     this.recordFailure(track);
     this.notify('resolving', { track, isRetry: true });
 
-    return this.loadCurrentTrack({ isRetry: true, forceRefresh: true });
+    return this.loadCurrentTrack({ isRetry: true, forceRefresh: !reload });
   }
 
   // Nothing playable after two attempts: tell the UI, then move on rather than
@@ -735,6 +761,96 @@ export class AudioPlayerService {
   cancelPlayRetry() {
     if (this.playRetryTimer) clearTimeout(this.playRetryTimer);
     this.playRetryTimer = null;
+  }
+
+  // WebView can accept play() without ever starting its media clock. The
+  // foreground service also calls checkPlayback when JS timers get delayed.
+  startPlaybackWatch() {
+    if (typeof window === 'undefined' || !window.SiddtifyAndroidMedia) return;
+    this.stopPlaybackWatch();
+    const position = this.audio.currentTime;
+    this.playbackWatch = {
+      position,
+      startPosition: position,
+      lastProgress: Date.now(),
+      timer: setTimeout(() => this.checkPlayback(), PLAYBACK_STALL_MS)
+    };
+    this.isPlaying = false;
+    this.notify('buffering');
+  }
+
+  stopPlaybackWatch() {
+    if (this.playbackWatch) clearTimeout(this.playbackWatch.timer);
+    this.playbackWatch = null;
+  }
+
+  setBuffering(buffering) {
+    const playing = !buffering;
+    if (this.isPlaying === playing) return;
+    this.isPlaying = playing;
+    this.notify(buffering ? 'buffering' : 'play');
+  }
+
+  resetProgress(position) {
+    const watch = this.playbackWatch;
+    if (!watch) return;
+    watch.startPosition = position;
+    watch.position = position;
+    watch.lastProgress = Date.now();
+  }
+
+  observeProgress() {
+    const watch = this.playbackWatch;
+    if (!watch || this.audio.paused || this.audio.seeking) return;
+    const position = this.audio.currentTime;
+    if (position === watch.position) return;
+    watch.position = position;
+    watch.lastProgress = Date.now();
+    this.setBuffering(false);
+    // Some WebViews emit playing even on a source that immediately stalls.
+    if (position - watch.startPosition >= STABLE_PLAYBACK_SECONDS) {
+      this.clearFailures(this.currentTrack);
+      this.consecutiveFailures = 0;
+    }
+  }
+
+  checkPlayback() {
+    const watch = this.playbackWatch;
+    if (!watch || !this.wantsPlay || this.isResolving || !this.hasLoadedCurrentTrack()) return;
+    if (this.audio.ended) {
+      this.handleEnded();
+      return;
+    }
+    this.observeProgress();
+    const remaining = PLAYBACK_STALL_MS - (Date.now() - watch.lastProgress);
+    if (remaining > 0) {
+      clearTimeout(watch.timer);
+      watch.timer = setTimeout(() => this.checkPlayback(), remaining);
+      return;
+    }
+    if (!this.canRecoverPlayback()) return;
+    this.logInterruption('no-progress');
+    this.handleMediaError(this.currentTrack.audioUrl, { stalled: true });
+  }
+
+  canRecoverPlayback() {
+    const bridge = window.SiddtifyAndroidMedia;
+    if (bridge?.canRecoverPlayback && !bridge.canRecoverPlayback(Boolean(this.audio.paused))) {
+      this.logInterruption('audio-interruption');
+      this.pause();
+      return false;
+    }
+    return true;
+  }
+
+  logInterruption(reason) {
+    console.warn('[AudioPlayer] ' + JSON.stringify({
+      reason, generation: this.loadGeneration, index: this.currentIndex,
+      position: this.getCurrentTime(), paused: this.audio.paused,
+      readyState: this.audio.readyState, networkState: this.audio.networkState,
+      hidden: typeof document !== 'undefined' && document.hidden,
+      retries: this.loadFailures.get(trackKey(this.currentTrack)) || 0
+    }));
   }
 
   schedulePrefetch() {
@@ -859,6 +975,7 @@ export class AudioPlayerService {
 
   async loadCurrentTrack({ isRetry = false, forceRefresh = false } = {}) {
     const generation = ++this.loadGeneration;
+    this.stopPlaybackWatch();
     this.isResolving = false;
     this.cancelPlayRetry();
     this.cancelPrefetch();
@@ -903,8 +1020,8 @@ export class AudioPlayerService {
 
     this.stopCurrentAudio();
     this.isResolving = true;
-    this.notify('resolving', { track, isRetry });
     this.currentTrack = track;
+    this.notify('resolving', { track, isRetry });
 
     const resolution = await this.resolveStream(track, { forceRefresh });
 
@@ -1042,52 +1159,58 @@ export class AudioPlayerService {
   }
 
   // The stream URL resolved but the media element refused it.
-  handleMediaError(erroredSrc = null) {
+  handleMediaError(erroredSrc = null, { stalled = false } = {}) {
     const track = this.currentTrack;
     if (!track || this.isResolving || (erroredSrc && erroredSrc !== track.audioUrl)) {
       return false;
     }
-    this.resolvedStreams.delete(trackKey(track));
+    // A silent stall can recover with the very same URL, just like a manual
+    // skip and back. Spend the second retry on a fresh URL if still needed.
+    const reload = stalled && (track.offline || !this.loadFailures.has(trackKey(track)));
+    if (!reload) this.resolvedStreams.delete(trackKey(track));
+    if (this.playbackWatch && this.getCurrentTime() > 0 && this.canRetry(track)) {
+      this.pendingRestoreTime = this.getCurrentTime();
+      this.pendingRestoreTrackKey = trackKey(track);
+    }
+    this.stopPlaybackWatch();
+    this.isPlaying = false;
     this.loadedTrackKey = null;
     this.resetAudioElement();
-    this.retryAndResume(track, { fromError: true });
+    this.retryAndResume(track, { fromError: true, reload });
     return true;
   }
 
   attemptAudioPlay(retriesLeft = 1) {
     if (!this.audio) return;
     const playGen = this.loadGeneration;
-    const playResult = this.audio.play();
+    const audio = this.audio;
+    this.startPlaybackWatch();
+    const playResult = audio.play();
     if (!playResult || typeof playResult.catch !== 'function') return;
 
     playResult.catch((error) => {
-      if (error?.name === 'AbortError') return;
-      if (error?.name !== 'NotAllowedError' && retriesLeft > 0 && this.wantsPlay && playGen === this.loadGeneration && this.audio) {
+      if (playGen !== this.loadGeneration || audio !== this.audio || !this.wantsPlay) return;
+      const aborted = error?.name === 'AbortError';
+      if (aborted && !this.playbackWatch) return;
+      if (aborted) this.logInterruption('AbortError');
+      if (error?.name !== 'NotAllowedError' && retriesLeft > 0) {
         this.cancelPlayRetry();
         this.playRetryTimer = setTimeout(() => {
           this.playRetryTimer = null;
-          if (this.wantsPlay && playGen === this.loadGeneration && this.audio) {
+          if (this.wantsPlay && playGen === this.loadGeneration && this.audio === audio) {
+            if (this.playbackWatch && !this.canRecoverPlayback()) return;
             this.attemptAudioPlay(retriesLeft - 1);
           }
         }, 200);
         return;
       }
       console.error('Play failed:', error);
-      if (playGen !== this.loadGeneration) return;
       if (error?.name === 'NotAllowedError') {
-        this.isPlaying = false;
-        this.wantsPlay = false;
-        this.notify('pause');
+        this.pause();
         return;
       }
-      if (this.wantsPlay && this.currentTrack) {
-        this.handleMediaError(this.currentTrack.audioUrl);
-        return;
-      }
-      this.loadedTrackKey = null;
-      this.isPlaying = false;
-      this.wantsPlay = false;
-      this.notify('pause');
+      if (this.playbackWatch && !this.canRecoverPlayback()) return;
+      this.handleMediaError(this.currentTrack.audioUrl, { stalled: aborted });
     });
   }
 
@@ -1120,6 +1243,7 @@ export class AudioPlayerService {
   }
 
   pause() {
+    this.stopPlaybackWatch();
     this.cancelPlayRetry();
     this.hasUserInteracted = true;
     this.wantsPlay = false;
@@ -1137,7 +1261,8 @@ export class AudioPlayerService {
   }
 
   togglePlay() {
-    if (this.isPlaying || this.wantsPlay || this.isResolving) this.pause();
+    if (this.playbackWatch && this.audio.paused && !this.audio.ended) this.play();
+    else if (this.isPlaying || this.wantsPlay || this.isResolving) this.pause();
     else this.play();
   }
 
@@ -1311,6 +1436,7 @@ export class AudioPlayerService {
       this.clearPendingRestore();
       const clamped = Math.max(0, Math.min(requested, this.audio.duration));
       this.audio.currentTime = clamped;
+      this.resetProgress(clamped);
       this.notify('seek', clamped);
       this.persistPlaybackState({ immediate: true });
       return;
@@ -1408,6 +1534,8 @@ export class AudioPlayerService {
   }
 
   handleEnded() {
+    this.stopPlaybackWatch();
+    this.isPlaying = false;
     this.persistPlaybackState({ immediate: true });
     const track = this.currentTrack;
 
@@ -1417,7 +1545,7 @@ export class AudioPlayerService {
     if (track?.previewOnly === true && this.canRetry(track)) {
       const hadPendingTarget = this.pendingRestoreTime !== null;
       this.retryTrack(track).then(resolved => {
-        if (resolved?.fullLength) {
+        if (resolved?.fullLength && this.wantsPlay && this.currentTrack === resolved) {
           if (!hadPendingTarget && this.pendingRestoreTime === null) {
             this.seek(0);
           }
